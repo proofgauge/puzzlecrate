@@ -14,7 +14,7 @@ PuzzleCrate makes Sudoku, Word Search, Maze, Cryptogram and Word Scramble books 
 
 1. **Open** https://proofgauge.github.io/puzzlecrate/ (or download `index.html` from this page and double-click it; it works without internet).
 2. **Pick a book**, for example "Large Print Sudoku Book" or "Kids Word Search Pack". The preview shows every page with the KDP margin guides and a green "Margins OK for KDP" badge.
-3. **Download** the PDF. The free version saves one sample page of every puzzle type so you can check the print quality.
+3. **Download** the PDF. The free version saves the whole finished book with a "FREE TRIAL" watermark on every page, so you can check every page before you buy. Standard and Studio make the same book (same settings and seed) without the watermark.
 
 ## Why sellers choose it
 
@@ -29,8 +29,8 @@ PuzzleCrate makes Sudoku, Word Search, Maze, Cryptogram and Word Scramble books 
 | | Free | Standard **$49** one-time | Studio **$79** one-time |
 |---|---|---|---|
 | Live preview of the whole book with KDP guides | ✓ | ✓ | ✓ |
-| PDF export | 1 sample page per puzzle type (no watermark) | Books up to 200 pages | Books up to 200 pages |
-| Answer keys, title, copyright and clickable contents pages | — | ✓ | ✓ |
+| PDF export | The full book (up to 200 pages), watermark on every page | Books up to 200 pages, no watermark | Books up to 200 pages, no watermark |
+| Answer keys, title, copyright and clickable contents pages | ✓ (watermarked) | ✓ | ✓ |
 | All KDP trim sizes, bleed, automatic gutter, seeds | preview | ✓ | ✓ |
 | Your own words (paste or CSV) + 18 themed word packs | preview | ✓ | ✓ |
 | Mixed activity books (several puzzle types in one book) | preview | — | ✓ |
