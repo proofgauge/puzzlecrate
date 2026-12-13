@@ -1,0 +1,66 @@
+# PuzzleCrate
+
+**Create print-ready puzzle books for Amazon KDP, Etsy and Teachers Pay Teachers, offline. Pay once and keep 100% of your royalties.**
+
+**Try it free:** https://proofgauge.github.io/puzzlecrate/
+
+![PuzzleCrate landing page and free generator](docs/screenshot.png)
+
+PuzzleCrate makes Sudoku, Word Search, Maze, Cryptogram and Word Scramble books with answer keys, KDP-correct margins and fully embedded fonts. It is one web page that runs entirely in your browser: no install, no account, no tracking, and nothing is uploaded.
+
+**Who it is for:** people who sell low-content and activity books on Amazon KDP, teachers who sell worksheets on TpT, and Etsy sellers of printables. You do not need any technical knowledge.
+
+## Start in 3 steps
+
+1. **Open** https://proofgauge.github.io/puzzlecrate/ (or download `index.html` from this page and double-click it; it works without internet).
+2. **Pick a book**, for example "Large Print Sudoku Book" or "Kids Word Search Pack". The preview shows every page with the KDP margin guides and a green "Margins OK for KDP" badge.
+3. **Download** the PDF. The free version saves one sample page of every puzzle type so you can check the print quality.
+
+## Why sellers choose it
+
+- **Every puzzle is checked.** A solver proves each Sudoku has exactly one solution, every word-search word is verified at its answer-key position, every maze has exactly one path, and every cryptogram decodes back to its sentence.
+- **KDP margins you can see.** The preview draws the safe area and the gutter (the extra space on the binding side, so nothing disappears into the spine). The gutter follows KDP's page-count table plus 1/8 inch. Anything outside the margins is flagged before you upload.
+- **Fonts embedded.** KDP requires embedded fonts. PuzzleCrate embeds Liberation Sans in every PDF.
+- **100% offline.** Checked with [offline-proof](https://github.com/proofgauge/offline-proof): 0 network requests while building and downloading a book.
+- **Reproducible.** A seed (a short code) recreates exactly the same book later.
+
+## Editions
+
+| | Free | Standard **$49** one-time | Studio **$79** one-time |
+|---|---|---|---|
+| Live preview of the whole book with KDP guides | ✓ | ✓ | ✓ |
+| PDF export | 1 sample page per puzzle type (no watermark) | Books up to 200 pages | Books up to 200 pages |
+| Answer keys, title, copyright and clickable contents pages | — | ✓ | ✓ |
+| All KDP trim sizes, bleed, automatic gutter, seeds | preview | ✓ | ✓ |
+| Your own words (paste or CSV) + 18 themed word packs | preview | ✓ | ✓ |
+| Mixed activity books (several puzzle types in one book) | preview | — | ✓ |
+| Series builder with duplicate check | — | — | ✓ |
+| TpT worksheet layout (Name & Date line) | preview | — | ✓ |
+| Generation history log | — | — | ✓ |
+| Plain-English commercial license | — | ✓ | ✓ |
+
+Standard and Studio are sold on the [PuzzleCrate website](https://proofgauge.github.io/puzzlecrate/#pricing) as a ZIP download (the app as one HTML file, a quick-start guide, the commercial license and the word packs). No subscription.
+
+## Words you will see
+
+- **Trim size**: the final width and height of your printed book after it is cut.
+- **Gutter (inside margin)**: the extra space on the binding side so nothing disappears into the spine.
+- **Bleed**: extra edge area for backgrounds that reach the page edge. Most puzzle books don't need it.
+- **Seed**: a short code that recreates exactly the same book later. Change it to get different puzzles.
+- **Answer key**: the solutions pages at the back of the book.
+
+## What is in this repository
+
+Only the public website and free version: `index.html` (one self-contained file, about 1.5 MB with the fonts built in). The paid editions are not published here.
+
+## How this was built (Grok Bot scope)
+
+PuzzleCrate was built with **Grok Bot**, xAI's AI assistant: it wrote the code, the automated tests (5,000 generated puzzles checked per run), the PDF checks (pdfinfo / pdffonts / page renders), the headless-browser tests and this README. The owner (a person) decided what to build and approved each step before publishing. The tool itself uses no AI at run time.
+
+## Fonts
+
+Liberation Sans © 2010 Google Corporation, © 2012 Red Hat, Inc., licensed under the SIL Open Font License 1.1 (full text inside the app, under "Font license").
+
+## Disclaimer
+
+PuzzleCrate is provided “as is”, without warranty of any kind. Technology and the rules of platforms such as Amazon KDP, Etsy and Teachers Pay Teachers can change at any time, so nothing here is guaranteed to be accepted. Listing approval, review approval and sales are not guaranteed. The author accepts no liability for any loss, damage or claims arising from the use of this tool, and no liability for leaked license files, download links or API keys, or for any resulting damages or claims.
