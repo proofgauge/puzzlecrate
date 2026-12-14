@@ -21,6 +21,7 @@ PuzzleCrate makes Sudoku, Word Search, Maze, Cryptogram and Word Scramble books 
 - **Every puzzle is checked.** A solver proves each Sudoku has exactly one solution, every word-search word is verified at its answer-key position, every maze has exactly one path, and every cryptogram decodes back to its sentence.
 - **KDP margins you can see.** The preview draws the safe area and the gutter (the extra space on the binding side, so nothing disappears into the spine). The gutter follows KDP's page-count table plus 1/8 inch. Anything outside the margins is flagged before you upload.
 - **A matching KDP cover.** Step 4 makes a full-wrap paperback cover (back, spine and front in one PDF) sized with KDP's cover formula: trim size plus 1/8 inch bleed on every side, and a spine width from your page count and paper (white 0.002252 in or cream 0.0025 in per page). Spine text is added only when KDP allows it (more than 79 pages), and the back keeps a white area where KDP prints the barcode. 3 designs, 7 color themes, optional large-print badge.
+- **Listing images for your store page.** Step 5 turns your real pages and cover into 7 JPGs in one ZIP: an Etsy listing photo (2700 × 2025), a square cover mockup that also works as a TpT thumbnail, a look-inside picture, a puzzle next to its answer key, a Pinterest pin (1000 × 1500), an Amazon A+ banner (970 × 600) and the front cover alone.
 - **Fonts embedded.** KDP requires embedded fonts. PuzzleCrate embeds Liberation Sans in every PDF.
 - **100% offline.** Checked with [offline-proof](https://github.com/proofgauge/offline-proof): 0 network requests while building and downloading a book.
 - **Reproducible.** A seed (a short code) recreates exactly the same book later.
@@ -33,7 +34,8 @@ PuzzleCrate makes Sudoku, Word Search, Maze, Cryptogram and Word Scramble books 
 | PDF export | The full book (up to 200 pages), watermark on every page | Books up to 200 pages, no watermark | Books up to 200 pages, no watermark |
 | Answer keys, title, copyright and clickable contents pages | ✓ (watermarked) | ✓ | ✓ |
 | Full-wrap KDP cover (back, spine, front) | ✓ (watermarked) | ✓ | ✓ |
-| All KDP trim sizes, bleed, automatic gutter, seeds | preview | ✓ | ✓ |
+| Listing images: Etsy, TpT, Pinterest, Amazon A+, cover mockup (7 JPGs) | ✓ (watermarked) | ✓ | ✓ |
+| All 16 KDP paperback trim sizes, bleed, automatic gutter, seeds | preview | ✓ | ✓ |
 | Your own words (paste or CSV) + 18 themed word packs | preview | ✓ | ✓ |
 | Mixed activity books (several puzzle types in one book) | preview | — | ✓ |
 | Series builder with duplicate check | — | — | ✓ |
@@ -55,7 +57,7 @@ Standard and Studio are sold on the [PuzzleCrate website](https://proofgauge.git
 
 ## What is in this repository
 
-Only the public website and free version: `index.html` (one self-contained file, about 1.5 MB with the fonts built in). The paid editions are not published here.
+Only the public website and free version: `index.html` (one self-contained file, about 2.1 MB with the fonts built in). The paid editions are not published here.
 
 ## How this was built (Grok Bot scope)
 
