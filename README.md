@@ -75,12 +75,22 @@ column 7. Both are correct. Previously only the first was marked.
 The tests independently scan 300 word searches and check 200 rectangular
 mazes, including separate tests for damaged passages and incorrect answers.
 
-When you edit settings, wait for the preview to finish checking the new pages
-before downloading. To test this offline in Chromium, install Python Playwright,
-Chromium and Poppler's `pdftotext`, then run `python tests/offline-export.py`.
-Set `CHROMIUM` to the executable path if necessary. The test downloads the
-free word-search and maze books to a temporary directory, confirms the final
-seed and checks the trial watermark on every page.
+### Maze and word-search numbering
+
+In Maze Adventure Book, the 20 easy, 20 medium and 10 hard mazes now run
+from #1 through #50 on both the puzzle pages and the solution pages.
+Each puzzle type has its own counter. With three word searches, two mazes
+and four more word searches, the second word-search section starts at #4.
+The numbers change only the labels. Seeds and puzzle layouts stay the same.
+
+When you edit settings, wait for the new preview before downloading.
+To check the printed output, install Python 3.10 or later, Playwright,
+PyMuPDF, Chromium and Poppler's `pdftotext`. Run
+`python tests/offline-export.py` and set `CHROMIUM` to the executable path
+if necessary. The test downloads watermarked trial PDFs offline into a
+temporary directory. It compares the printed walls of each maze with its
+answer and follows the solution from entrance to exit to check that it
+never crosses a wall. A mixed book checks both numbering sequences.
 
 ### Sudoku numbering and validation
 

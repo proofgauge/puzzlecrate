@@ -2372,7 +2372,8 @@ function* planSteps(input, f, opts) {
   const stats = { duplicatesAvoided: 0, failedAttempts: 0 };
   const avoid = opts.avoidHashes || null;
   const total = cfg.sections.reduce((a, s) => a + s.count, 0);
-  let done = 0, sudokuNumber = 0;
+  let done = 0;
+  const gridNumbers = { sudoku: 0, maze: 0, wordsearch: 0 };
   let sliceStart = Date.now();
   const area = conservativeArea(cfg);
   const sections = [];
@@ -2388,7 +2389,7 @@ function* planSteps(input, f, opts) {
     for (let i = 0; i < s.count; i++) {
       const p = makePuzzle(cfg, s, si, i, ctx, avoid, stats);
       // Keep answers unambiguous even when sections repeat a difficulty.
-      if (s.type === 'sudoku') p.number = ++sudokuNumber;
+      if (Object.hasOwn(gridNumbers, s.type)) p.number = ++gridNumbers[s.type];
       items.push(p);
       if (avoid && p.hash) avoid.add(p.hash);
       done++;
