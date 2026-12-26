@@ -82,6 +82,28 @@ Set `CHROMIUM` to the executable path if necessary. The test downloads the
 free word-search and maze books to a temporary directory, confirms the final
 seed and checks the trial watermark on every page.
 
+### Sudoku numbering and validation
+
+Sudoku numbers continue across sections, even when two sections have the
+same difficulty. For example, three Medium sections of 1, 7 and 13 puzzles
+previously had three different answers labelled Sudoku #1. They now run
+from #1 through #21 in both the puzzles and the answer key. The subtitle
+shows the actual clue count. Difficulty is a generation target and
+individual puzzles vary. The number and subtitle changes leave the grids
+unchanged for a given seed and section setup.
+
+An invalid section count used to silently become another number. For
+example, entering 1.9 produced one puzzle. The app now pauses generation
+until every count is a whole number from 1 to 200. Editing a long book
+cancels superseded preview work between generation batches.
+
+The Node tests also independently solve 100 seeded Sudoku puzzles, check
+all four levels and reject malformed grids, inconsistent clues and
+ambiguous answers. For an end-to-end check install PyMuPDF alongside
+Playwright and Chromium, then run `python tests/offline-sudoku.py`.
+This reads all 21 puzzles and answers back from their printed positions
+in a 30-page trial PDF and checks every watermark offline.
+
 ## How this was built (Grok Bot scope)
 
 PuzzleCrate was built with **Grok Bot**, xAI's AI assistant: it wrote the code, the automated tests (5,000 generated puzzles checked per run), the PDF checks (pdfinfo / pdffonts / page renders), the headless-browser tests and this README. The owner (a person) decided what to build and approved each step before publishing. The tool itself uses no AI at run time.
