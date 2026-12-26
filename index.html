@@ -1598,11 +1598,50 @@ const DIRECTION_SETS = {
 };
 const LETTERS = 'ABCDEFGHIJKLMNOPRSTUWY'; // filler letters (rare letters dropped so fake words are less likely)
 
+// A palindrome read in both directions is one physical answer.
+function pathId(p, n) {
+  const [dr, dc] = DIRS[p.dir];
+  const start = p.r * n + p.c;
+  const end = start + (dr * n + dc) * (p.word.length - 1);
+  return p.word + ':' + Math.min(start, end) + ':' + Math.max(start, end);
+}
+
+function wordPaths(grid, words, directions) {
+  const root = new Map(), paths = new Map(), n = grid.length;
+  for (const word of words) {
+    let node = root;
+    for (const letter of word) {
+      if (!node.has(letter)) node.set(letter, new Map());
+      node = node.get(letter);
+    }
+    node.set('', word);
+  }
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const first = root.get(grid[r][c]);
+    if (!first) continue;
+    for (const dir of directions) {
+      const [dr, dc] = DIRS[dir];
+      let node = first, y = r, x = c;
+      while (node) {
+        const word = node.get('');
+        if (word) {
+          const p = { word, r, c, dir };
+          paths.set(pathId(p, n), p);
+        }
+        y += dr; x += dc;
+        node = (grid[y] && node.get(grid[y][x]));
+      }
+    }
+  }
+  return paths;
+}
+
 function generateWordSearch(seed, words, size, directions) {
   const rng = new RNG(seed);
-  const dirs = (directions && directions.length ? directions : DIRECTION_SETS.medium).filter((d) => DIRS[d]);
+  const dirs = (directions && directions.length ? directions : DIRECTION_SETS.medium).filter((d) => Object.hasOwn(DIRS, d));
+  if (!dirs.length) throw new Error('Choose at least one word-search direction.');
   const grid = Array.from({ length: size }, () => new Array(size).fill(''));
-  const list = words.slice().sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
+  const list = [...new Set(words)].sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
   const placements = [], unplaced = [];
   const fits = (w, r, c, d) => {
     const [dr, dc] = DIRS[d];
@@ -1636,7 +1675,11 @@ function generateWordSearch(seed, words, size, directions) {
     const cell = hit[rng.int(hit.length)];
     grid[Math.floor(cell / size)][cell % size] = LETTERS[rng.int(LETTERS.length)];
   }
-  const placedOrder = words.filter((w) => placements.some((p) => p.word === w));
+  const placedOrder = [...new Set(words)].filter((w) => placements.some((p) => p.word === w));
+  // Keep the seeded grid and the original solution order. Include additional
+  // legal occurrences formed by filler letters, intersections or longer words.
+  const marked = new Set(placements.map((p) => pathId(p, size)));
+  for (const [id, p] of wordPaths(grid, placedOrder, dirs)) if (!marked.has(id)) placements.push(p);
   return { size, grid: grid.map((row) => row.join('')), placements, unplaced, words: placedOrder, directions: dirs, seed };
 }
 function findBlocked(grid, fillerSet) {
@@ -1657,18 +1700,35 @@ function findBlocked(grid, fillerSet) {
 }
 function verifyWordSearch(ws, inputWords) {
   const errors = [];
-  if (ws.grid.length !== ws.size) errors.push('grid height');
-  for (const row of ws.grid) if (row.length !== ws.size || /[^A-Z]/.test(row)) errors.push('grid row invalid');
-  for (const p of ws.placements) {
-    const [dr, dc] = DIRS[p.dir];
-    let s = '';
-    for (let i = 0; i < p.word.length; i++) { const r = p.r + dr * i, c = p.c + dc * i; s += (ws.grid[r] || '')[c] || '?'; }
-    if (s !== p.word) errors.push('word not at answer-key position: ' + p.word);
-    if (ws.directions.indexOf(p.dir) < 0) errors.push('direction not allowed: ' + p.dir);
+  const { grid, size, directions, words, placements, unplaced } = ws;
+  if (!Number.isInteger(size) || size < 1 || grid.length !== size ||
+      grid.some((row) => typeof row !== 'string' || row.length !== size || /[^A-Z]/.test(row))) {
+    return { ok: false, errors: ['grid invalid'] };
   }
+  if (!directions.length || directions.some((d) => !Object.hasOwn(DIRS, d))) {
+    return { ok: false, errors: ['invalid search direction'] };
+  }
+  const listed = new Set(words), found = new Set();
+  const omitted = new Set(unplaced.map((u) => u.word));
+  if (listed.size !== words.length || omitted.size !== unplaced.length) errors.push('duplicate word');
+  const remaining = wordPaths(grid, words, directions);
+  for (const p of placements) {
+    if (!directions.includes(p.dir) || !listed.has(p.word) || !Number.isInteger(p.r) || !Number.isInteger(p.c)) {
+      errors.push('invalid answer-key placement');
+      continue;
+    }
+    const [dr, dc] = DIRS[p.dir];
+    if (![...p.word].every((letter, i) => grid[p.r + dr * i]?.[p.c + dc * i] === letter) ||
+        !remaining.delete(pathId(p, size))) {
+      errors.push('incorrect or repeated answer-key position: ' + p.word);
+    } else found.add(p.word);
+  }
+  if (remaining.size) errors.push('unmarked answer-key positions: ' + remaining.size);
+  for (const w of listed) if (!found.has(w) || omitted.has(w)) errors.push('word list mismatch: ' + w);
   if (inputWords) {
-    const placed = new Set(ws.placements.map((p) => p.word)), un = new Set(ws.unplaced.map((u) => u.word));
-    for (const w of inputWords) if (!placed.has(w) && !un.has(w)) errors.push('word lost: ' + w);
+    const requested = new Set(inputWords);
+    for (const w of requested) if (!listed.has(w) && !omitted.has(w)) errors.push('word lost: ' + w);
+    for (const w of [...listed, ...omitted]) if (!requested.has(w)) errors.push('unexpected word: ' + w);
   }
   return { ok: errors.length === 0, errors };
 }
@@ -1740,34 +1800,45 @@ function solveMaze(m) {
 }
 function verifyMaze(m) {
   const errors = [];
-  const { rows, cols, cells } = m;
+  const { rows, cols, cells, entry, exit, solution } = m;
+  if (!Number.isInteger(rows) || rows < 1 || !Number.isInteger(cols) || cols < 1 ||
+      cells.length !== rows * cols || cells.some((v) => !Number.isInteger(v) || v < 0 || v > 15)) {
+    return { ok: false, errors: ['invalid maze grid'] };
+  }
+  if (entry?.r !== 0 || exit?.r !== rows - 1 ||
+      ![entry.c, exit.c].every((c) => Number.isInteger(c) && c >= 0 && c < cols)) {
+    return { ok: false, errors: ['invalid entrance or exit'] };
+  }
+  // Check both directions before traversing. The renderer draws shared walls
+  // once, so one-sided openings can otherwise produce impossible solutions.
   let open = 0;
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    const v = cells[r * cols + c];
-    if (v & E) { if (c + 1 >= cols || !(cells[r * cols + c + 1] & W)) errors.push('asymmetric E'); open++; }
-    if (v & S) { if (r + 1 >= rows || !(cells[(r + 1) * cols + c] & N)) errors.push('asymmetric S'); open++; }
-    if ((v & N) && r === 0) errors.push('opening on outer wall');
-    if ((v & W) && c === 0) errors.push('opening on outer wall');
-  }
-  if (open !== rows * cols - 1) errors.push('passages ' + open + ' != cells-1');
-  // connectivity
-  const seen = new Uint8Array(rows * cols); const q = [0]; seen[0] = 1;
-  for (let h = 0; h < q.length; h++) {
-    const cur = q[h], r = Math.floor(cur / cols), c = cur % cols;
-    for (const d of [N, E, S, W]) { if (!(cells[cur] & d)) continue; const ni = (r + DY[d]) * cols + (c + DX[d]); if (!seen[ni]) { seen[ni] = 1; q.push(ni); } }
-  }
-  if (q.length !== rows * cols) errors.push('not fully connected');
-  const sol = m.solution;
-  if (!sol || !sol.length) errors.push('no solution');
-  else {
-    if (sol[0][0] !== m.entry.r || sol[0][1] !== m.entry.c) errors.push('solution does not start at entry');
-    const last = sol[sol.length - 1]; if (last[0] !== m.exit.r || last[1] !== m.exit.c) errors.push('solution does not end at exit');
-    for (let i = 1; i < sol.length; i++) {
-      const [r0, c0] = sol[i - 1], [r1, c1] = sol[i];
-      const d = r1 < r0 ? N : r1 > r0 ? S : c1 > c0 ? E : W;
-      if (Math.abs(r1 - r0) + Math.abs(c1 - c0) !== 1 || !(cells[r0 * cols + c0] & d)) { errors.push('solution crosses a wall'); break; }
+  for (let i = 0; i < cells.length; i++) {
+    const r = Math.floor(i / cols), c = i % cols;
+    for (const d of [N, E, S, W]) {
+      if (!(cells[i] & d)) continue;
+      const y = r + DY[d], x = c + DX[d];
+      if (y < 0 || y >= rows || x < 0 || x >= cols || !(cells[y * cols + x] & OPP[d])) {
+        return { ok: false, errors: ['invalid passage at cell ' + i] };
+      }
+      if (d === E || d === S) open++;
     }
-    if (new Set(sol.map((p) => p.join(','))).size !== sol.length) errors.push('solution revisits a cell');
+  }
+  if (open !== cells.length - 1) errors.push('passages ' + open + ' != cells-1');
+  const seen = new Uint8Array(cells.length), q = [0];
+  seen[0] = 1;
+  for (let h = 0; h < q.length; h++) {
+    const cur = q[h];
+    for (const d of [N, E, S, W]) {
+      if (!(cells[cur] & d)) continue;
+      const next = cur + DY[d] * cols + DX[d];
+      if (!seen[next]) { seen[next] = 1; q.push(next); }
+    }
+  }
+  if (q.length !== cells.length) errors.push('not fully connected');
+  const path = solveMaze(m);
+  if (!path || !Array.isArray(solution) || path.length !== solution.length ||
+      !path.every(([r, c], i) => solution[i]?.[0] === r && solution[i]?.[1] === c)) {
+    errors.push('incorrect maze solution');
   }
   return { ok: errors.length === 0, errors };
 }
@@ -1893,10 +1964,16 @@ function drawWordSearchGrid(page, f, x, y, side, ws, o) {
     centerDigit(page, o.solution && hl ? f.bold : f.regular, ws.grid[r][c], x + (c + 0.5) * cell, y + (r + 0.5) * cell, size, o.solution ? (hl ? INK : '#b0b0b0') : INK);
   }
   if (o.solution) {
+    const drawn = new Set();
     for (const p of ws.placements) {
       const [dr, dc] = DIRS[p.dir];
       const x1 = x + (p.c + 0.5) * cell, y1 = y + (p.r + 0.5) * cell;
       const x2 = x + (p.c + dc * (p.word.length - 1) + 0.5) * cell, y2 = y + (p.r + dr * (p.word.length - 1) + 0.5) * cell;
+      // Two listed words may be reversals on the same segment.
+      const start = p.r * n + p.c, end = start + (dr * n + dc) * (p.word.length - 1);
+      const key = Math.min(start, end) + '/' + Math.max(start, end);
+      if (drawn.has(key)) continue;
+      drawn.add(key);
       page.capsule(x1, y1, x2, y2, cell * 0.42, { stroke: '#222222', width: Math.max(0.6, cell * 0.06) });
     }
   }
@@ -3343,7 +3420,19 @@ function proSelect(label, items, value, set) {
   return d;
 }
 let timer = 0;
-function changed() { if (!state.cfg) return; readForm(); save(); clearTimeout(timer); timer = setTimeout(rebuild, 350); }
+function invalidatePlan() {
+  clearTimeout(timer);
+  state.token++;
+  state.plan = state.doc = state.cover = null;
+  for (const id of ['downloadBtn', 'coverBtn', 'listingBtn']) $(id).disabled = true;
+  $('progress').textContent = 'Updating preview…';
+}
+function changed() {
+  if (!state.cfg) return;
+  invalidatePlan();
+  readForm(); save();
+  timer = setTimeout(rebuild, 350);
+}
 
 
 // ---------- KDP cover ----------
@@ -3489,15 +3578,19 @@ async function makeListingImages() {
 // ---------- build & preview ----------
 async function rebuild() {
   if (!state.cfg) return;
-  const token = ++state.token;
+  invalidatePlan();
+  const token = state.token;
   $('progress').textContent = 'Generating and checking puzzles…';
   $('downloadBtn').disabled = true;
-  let plan;
+  let plan, r;
   try {
     plan = await book.planBookAsync(state.cfg, metricFonts, null, (p) => { if (token === state.token) $('progress').textContent = 'Generating and checking puzzles… ' + p.done + ' / ' + p.total; });
-  } catch (e) { $('progress').textContent = 'Something went wrong: ' + e.message; return; }
-  if (token !== state.token) return;
-  const r = book.renderBook(plan, fontBytes);
+    if (token !== state.token) return;
+    r = book.renderBook(plan, fontBytes);
+  } catch (e) {
+    if (token === state.token) $('progress').textContent = 'Could not update preview. ' + e.message;
+    return;
+  }
   state.plan = plan; state.doc = r.doc; state.renderIssues = r.issues;
   if (state.page >= plan.totalPages) state.page = Math.max(0, plan.totalPages - 1);
   drawPreview(); updateBadge(); drawCover();
@@ -3621,7 +3714,7 @@ async function download() {
     }
     $('progress').textContent = msg;
   } catch (e) { $('progress').textContent = 'Export failed: ' + e.message; }
-  finally { state.busy = false; $('downloadBtn').disabled = false; }
+  finally { state.busy = false; $('downloadBtn').disabled = !state.plan; }
 }
 function addHistory(plan, size) {
   const h = history();

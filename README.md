@@ -57,7 +57,30 @@ Standard and Studio are sold on the [PuzzleCrate website](https://proofgauge.git
 
 ## What is in this repository
 
-Only the public website and free version: `index.html` (one self-contained file, about 2.1 MB with the fonts built in). The paid editions are not published here.
+The public website and free version are in `index.html` (one self-contained
+file, about 2.1 MB with the fonts built in). The paid editions are not
+published here. The separate tests are only for development.
+
+## Checking answer keys
+
+A listed word can appear more than once by chance. The answer key circles
+each location allowed by the selected difficulty. A word still gets one
+checkbox. A palindrome read in both directions on the same cells gets one
+circle. The seeded letters stay unchanged.
+
+Run `node --test tests/answer-keys.test.cjs` with Node.js 20 or later.
+The 12×12 example with seed `paper-5`, across and down, uses SUN, MOON, SKY,
+RAY, DAY and SEA. MOON starts down at row 3, column 8 and across at row 4,
+column 7. Both are correct. Previously only the first was marked.
+The tests independently scan 300 word searches and check 200 rectangular
+mazes, including separate tests for damaged passages and incorrect answers.
+
+When you edit settings, wait for the preview to finish checking the new pages
+before downloading. To test this offline in Chromium, install Python Playwright,
+Chromium and Poppler's `pdftotext`, then run `python tests/offline-export.py`.
+Set `CHROMIUM` to the executable path if necessary. The test downloads the
+free word-search and maze books to a temporary directory, confirms the final
+seed and checks the trial watermark on every page.
 
 ## How this was built (Grok Bot scope)
 
