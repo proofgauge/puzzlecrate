@@ -57,7 +57,84 @@ Standard and Studio are sold on the [PuzzleCrate website](https://proofgauge.git
 
 ## What is in this repository
 
-Only the public website and free version: `index.html` (one self-contained file, about 2.1 MB with the fonts built in). The paid editions are not published here.
+The public website and free version are in `index.html` (one self-contained
+file, about 2.1 MB with the fonts built in). The paid editions are not
+published here. The separate tests are only for development.
+
+## Check the text before printing
+
+The PDF uses embedded Liberation Sans and WinAnsi encoding. A browser can
+preview characters using another font that the PDF cannot print. For example,
+entering `Study 日本` as the book title used to produce `Study ??` on paper.
+The editor now keeps your input, marks the field and pauses the affected
+preview and downloads. **Review** opens the field, including hidden Pro
+settings. Replace unsupported characters, for example with `Café?`, and wait
+for the updated preview. A literal question mark is valid.
+
+The check applies to text printed on each output. A back cover text error
+pauses the cover and listing images while keeping a valid interior available.
+Seeds only need printable characters when printed on the copyright page.
+New lines work in the extra copyright text and back cover text. The checker
+does not translate text or add new fonts. Check longer lines for fit in the
+preview. If the browser cannot save the draft, copy your edits before closing.
+
+Run `node --test tests/print-text.test.cjs` with Node.js 20 or later to check
+the embedded fonts, SVG text, PDF bytes and recovery after an invalid edit.
+The offline browser test in `tests/offline-sudoku.py` also checks the controls
+and reads the corrected title back from the downloaded trial PDF.
+
+## Checking answer keys
+
+A listed word can appear more than once by chance. The answer key circles
+each location allowed by the selected difficulty. A word still gets one
+checkbox. A palindrome read in both directions on the same cells gets one
+circle. The seeded letters stay unchanged.
+
+Run `node --test tests/answer-keys.test.cjs` with Node.js 20 or later.
+The 12×12 example with seed `paper-5`, across and down, uses SUN, MOON, SKY,
+RAY, DAY and SEA. MOON starts down at row 3, column 8 and across at row 4,
+column 7. Both are correct. Previously only the first was marked.
+The tests independently scan 300 word searches and check 200 rectangular
+mazes, including separate tests for damaged passages and incorrect answers.
+
+### Maze and word-search numbering
+
+In Maze Adventure Book, the 20 easy, 20 medium and 10 hard mazes now run
+from #1 through #50 on both the puzzle pages and the solution pages.
+Each puzzle type has its own counter. With three word searches, two mazes
+and four more word searches, the second word-search section starts at #4.
+The numbers change only the labels. Seeds and puzzle layouts stay the same.
+
+When you edit settings, wait for the new preview before downloading.
+To check the printed output, install Python 3.10 or later, Playwright,
+PyMuPDF, Chromium and Poppler's `pdftotext`. Run
+`python tests/offline-export.py` and set `CHROMIUM` to the executable path
+if necessary. The test downloads watermarked trial PDFs offline into a
+temporary directory. It compares the printed walls of each maze with its
+answer and follows the solution from entrance to exit to check that it
+never crosses a wall. A mixed book checks both numbering sequences.
+
+### Sudoku numbering and validation
+
+Sudoku numbers continue across sections, even when two sections have the
+same difficulty. For example, three Medium sections of 1, 7 and 13 puzzles
+previously had three different answers labelled Sudoku #1. They now run
+from #1 through #21 in both the puzzles and the answer key. The subtitle
+shows the actual clue count. Difficulty is a generation target and
+individual puzzles vary. The number and subtitle changes leave the grids
+unchanged for a given seed and section setup.
+
+An invalid section count used to silently become another number. For
+example, entering 1.9 produced one puzzle. The app now pauses generation
+until every count is a whole number from 1 to 200. Editing a long book
+cancels superseded preview work between generation batches.
+
+The Node tests also independently solve 100 seeded Sudoku puzzles, check
+all four levels and reject malformed grids, inconsistent clues and
+ambiguous answers. For an end-to-end check install PyMuPDF alongside
+Playwright and Chromium, then run `python tests/offline-sudoku.py`.
+This reads all 21 puzzles and answers back from their printed positions
+in a 30-page trial PDF and checks every watermark offline.
 
 ## How this was built (Grok Bot scope)
 

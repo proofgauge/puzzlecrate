@@ -54,6 +54,10 @@ details{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
 summary{font-weight:700;cursor:pointer;margin-bottom:8px}
 .sec{border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:8px;background:#fcfcfb}
 .sec .line{display:grid;grid-template-columns:1fr 74px 28px;gap:6px;align-items:center}
+.sec input[data-count]:invalid{outline:2px solid #b42318}
+.sec .count-warning{font-size:13px;color:#962016;margin:5px 0}
+.text-warning{font-size:13px;color:var(--bad);margin:5px 0;overflow-wrap:anywhere}
+input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--bad)}
 .sec .line>select[data-k=type]{grid-column:1/-1;font-weight:600}
 .sec .opts{margin-top:8px;display:grid;gap:6px}
 .sec .opts label{font-size:13px;font-weight:600}
@@ -752,7 +756,7 @@ function winAnsiCode(cp) {
   if (cp >= 32 && cp <= 126) return cp;
   if (cp >= 160 && cp <= 255) return cp;
   if (WIN_ANSI_EXTRA[cp] !== undefined) return WIN_ANSI_EXTRA[cp];
-  return 63; // '?'
+  return -1;
 }
 function codeToUnicode(code) {
   if (code >= 128 && code <= 159) return CODE_TO_UNI[code] || 0;
@@ -838,9 +842,11 @@ class PDFFont {
     const s = 1000 / this.ttf.unitsPerEm;
     this.scale = s;
     this.widths = new Array(256).fill(0);
+    this.glyphs = new Uint16Array(256);
     for (let code = 32; code <= 255; code++) {
       const u = codeToUnicode(code);
       const g = u ? this.ttf.glyphOf(u) : 0;
+      this.glyphs[code] = g;
       this.widths[code] = Math.round(this.ttf.advances[g] * s);
     }
     this.ascent = Math.round(this.ttf.ascender * s);
@@ -848,12 +854,20 @@ class PDFFont {
     this.capHeight = Math.round(this.ttf.capHeight * s);
     this.name = this.ttf.psName;
   }
-  /** WinAnsi codes for a JS string. */
-  codes(str) { const out = []; for (const ch of String(str)) out.push(winAnsiCode(ch.codePointAt(0))); return out; }
+  /** Reject missing glyphs during layout as well as serialization. */
+  codes(str) {
+    const out = [];
+    for (const ch of String(str)) {
+      const cp = ch.codePointAt(0), code = winAnsiCode(cp);
+      if (!this.glyphs[code]) throw new Error('The PDF font cannot print U+' + cp.toString(16).toUpperCase().padStart(4, '0') + '.');
+      out.push(code);
+    }
+    return out;
+  }
   /** Exact advance width of a string in points at the given size (from the font's hmtx table). */
   widthOf(str, size) { let w = 0; for (const c of this.codes(str)) w += this.widths[c]; return (w * size) / 1000; }
   /** Characters that cannot be shown with this font's WinAnsi encoding. */
-  unsupported(str) { const bad = []; for (const ch of String(str)) { const cp = ch.codePointAt(0); if (winAnsiCode(cp) === 63 && ch !== '?') bad.push(ch); } return bad; }
+  unsupported(str) { return Array.from(String(str)).filter(ch => !this.glyphs[winAnsiCode(ch.codePointAt(0))]); }
   capHeightAt(size) { return (this.capHeight * size) / 1000; }
 }
 
@@ -1446,9 +1460,35 @@ for (let b = 0; b < 9; b++) { const u = []; for (let i = 0; i < 81; i++) if (BOX
 const ALL = 0x3FE; // bits 1..9
 function popcount(x) { let c = 0; while (x) { x &= x - 1; c++; } return c; }
 
+// Validate the whole array before converting digits to bit masks. Iterating
+// by index also catches missing cells in sparse arrays.
+function digits(grid, min) {
+  if (!Array.isArray(grid) || grid.length !== 81) return false;
+  for (let i = 0; i < 81; i++) {
+    const v = grid[i];
+    if (!Number.isInteger(v) || v < min || v > 9) return false;
+  }
+  return true;
+}
+
+function consistent(grid) {
+  for (const unit of UNITS) {
+    let seen = 0;
+    for (const index of unit) {
+      if (!grid[index]) continue;
+      const bit = 1 << grid[index];
+      if (seen & bit) return false;
+      seen |= bit;
+    }
+  }
+  return true;
+}
+
 /** Count solutions up to limit. Returns {count, solution} (solution = first found). */
 function countSolutions(grid, limit) {
-  limit = limit || 2;
+  if (!digits(grid, 0)) return { count: 0, solution: null };
+  if (limit === undefined) limit = 2;
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError('Expected a positive solution limit');
   const g = grid.slice();
   const rows = new Array(9).fill(0), cols = new Array(9).fill(0), boxes = new Array(9).fill(0);
   for (let i = 0; i < 81; i++) {
@@ -1483,6 +1523,7 @@ function countSolutions(grid, limit) {
 
 /** Logic-only solver (naked + hidden singles). Returns true if it fully solves the grid. */
 function solvableBySingles(grid) {
+  if (!digits(grid, 0) || !consistent(grid)) return false;
   const g = grid.slice();
   const cand = new Array(81);
   const recompute = () => { for (let i = 0; i < 81; i++) { if (g[i]) { cand[i] = 0; continue; } let m = ALL; for (const p of PEERS[i]) if (g[p]) m &= ~(1 << g[p]); cand[i] = m; } };
@@ -1505,12 +1546,11 @@ function solvableBySingles(grid) {
     }
     if (progress) recompute();
   }
-  return g.every((v) => v > 0);
+  return g.every((v) => v > 0) && consistent(g);
 }
 
 function fullGrid(rng) {
   const g = new Array(81).fill(0);
-  const order = [];
   function fill(pos) {
     if (pos === 81) return true;
     const used = new Set(PEERS[pos].map((p) => g[p]));
@@ -1537,7 +1577,8 @@ const LEVELS = {
  * Every result is verified to have exactly one solution.
  */
 function generateSudoku(seed, difficulty) {
-  const level = LEVELS[difficulty] || LEVELS.medium;
+  if (!Object.prototype.hasOwnProperty.call(LEVELS, difficulty)) difficulty = 'medium';
+  const level = LEVELS[difficulty];
   let best = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     const rng = new RNG(seed + '#' + attempt);
@@ -1565,7 +1606,7 @@ function generateSudoku(seed, difficulty) {
         if (countSolutions(puzzle, 2).count === 1) clues--; else puzzle[i] = a;
       }
     }
-    const res = { puzzle, solution, clues, difficulty: difficulty in LEVELS ? difficulty : 'medium', label: level.label, seed };
+    const res = { puzzle, solution, clues, difficulty, label: level.label, seed };
     if (!level.needsSearch) return res;
     if (!solvableBySingles(puzzle)) return res;
     if (!best || clues < best.clues) best = res;
@@ -1575,12 +1616,19 @@ function generateSudoku(seed, difficulty) {
 
 function verifySudoku(s) {
   const errors = [];
-  if (s.puzzle.length !== 81 || s.solution.length !== 81) errors.push('bad size');
-  for (let i = 0; i < 81; i++) if (s.puzzle[i] && s.puzzle[i] !== s.solution[i]) errors.push('given contradicts solution at ' + i);
-  for (const u of UNITS) { const set = new Set(u.map((i) => s.solution[i])); if (set.size !== 9 || set.has(0)) errors.push('solution unit invalid'); }
-  const r = countSolutions(s.puzzle, 2);
-  if (r.count !== 1) errors.push('solution count ' + r.count);
-  else if (r.solution.join('') !== s.solution.join('')) errors.push('solver solution differs');
+  if (!s || !digits(s.puzzle, 0)) errors.push('expected 81 puzzle digits from 0 to 9');
+  if (!s || !digits(s.solution, 1)) errors.push('expected 81 solution digits from 1 to 9');
+  if (errors.length) return { ok: false, errors };
+  if (s.clues !== undefined && s.clues !== s.puzzle.filter(Boolean).length) errors.push('incorrect clue count');
+  if (!consistent(s.solution)) errors.push('solution unit invalid');
+  for (let i = 0; i < 81; i++) {
+    if (s.puzzle[i] && s.puzzle[i] !== s.solution[i]) errors.push('given contradicts solution at ' + i);
+  }
+  if (!errors.length) {
+    const r = countSolutions(s.puzzle, 2);
+    if (r.count !== 1) errors.push('solution count ' + r.count);
+    else if (r.solution.some((v, i) => v !== s.solution[i])) errors.push('solver solution differs');
+  }
   return { ok: errors.length === 0, errors };
 }
 module.exports = { generateSudoku, verifySudoku, countSolutions, solvableBySingles, LEVELS };
@@ -1598,11 +1646,50 @@ const DIRECTION_SETS = {
 };
 const LETTERS = 'ABCDEFGHIJKLMNOPRSTUWY'; // filler letters (rare letters dropped so fake words are less likely)
 
+// A palindrome read in both directions is one physical answer.
+function pathId(p, n) {
+  const [dr, dc] = DIRS[p.dir];
+  const start = p.r * n + p.c;
+  const end = start + (dr * n + dc) * (p.word.length - 1);
+  return p.word + ':' + Math.min(start, end) + ':' + Math.max(start, end);
+}
+
+function wordPaths(grid, words, directions) {
+  const root = new Map(), paths = new Map(), n = grid.length;
+  for (const word of words) {
+    let node = root;
+    for (const letter of word) {
+      if (!node.has(letter)) node.set(letter, new Map());
+      node = node.get(letter);
+    }
+    node.set('', word);
+  }
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    const first = root.get(grid[r][c]);
+    if (!first) continue;
+    for (const dir of directions) {
+      const [dr, dc] = DIRS[dir];
+      let node = first, y = r, x = c;
+      while (node) {
+        const word = node.get('');
+        if (word) {
+          const p = { word, r, c, dir };
+          paths.set(pathId(p, n), p);
+        }
+        y += dr; x += dc;
+        node = (grid[y] && node.get(grid[y][x]));
+      }
+    }
+  }
+  return paths;
+}
+
 function generateWordSearch(seed, words, size, directions) {
   const rng = new RNG(seed);
-  const dirs = (directions && directions.length ? directions : DIRECTION_SETS.medium).filter((d) => DIRS[d]);
+  const dirs = (directions && directions.length ? directions : DIRECTION_SETS.medium).filter((d) => Object.hasOwn(DIRS, d));
+  if (!dirs.length) throw new Error('Choose at least one word-search direction.');
   const grid = Array.from({ length: size }, () => new Array(size).fill(''));
-  const list = words.slice().sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
+  const list = [...new Set(words)].sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
   const placements = [], unplaced = [];
   const fits = (w, r, c, d) => {
     const [dr, dc] = DIRS[d];
@@ -1636,7 +1723,11 @@ function generateWordSearch(seed, words, size, directions) {
     const cell = hit[rng.int(hit.length)];
     grid[Math.floor(cell / size)][cell % size] = LETTERS[rng.int(LETTERS.length)];
   }
-  const placedOrder = words.filter((w) => placements.some((p) => p.word === w));
+  const placedOrder = [...new Set(words)].filter((w) => placements.some((p) => p.word === w));
+  // Keep the seeded grid and the original solution order. Include additional
+  // legal occurrences formed by filler letters, intersections or longer words.
+  const marked = new Set(placements.map((p) => pathId(p, size)));
+  for (const [id, p] of wordPaths(grid, placedOrder, dirs)) if (!marked.has(id)) placements.push(p);
   return { size, grid: grid.map((row) => row.join('')), placements, unplaced, words: placedOrder, directions: dirs, seed };
 }
 function findBlocked(grid, fillerSet) {
@@ -1657,18 +1748,35 @@ function findBlocked(grid, fillerSet) {
 }
 function verifyWordSearch(ws, inputWords) {
   const errors = [];
-  if (ws.grid.length !== ws.size) errors.push('grid height');
-  for (const row of ws.grid) if (row.length !== ws.size || /[^A-Z]/.test(row)) errors.push('grid row invalid');
-  for (const p of ws.placements) {
-    const [dr, dc] = DIRS[p.dir];
-    let s = '';
-    for (let i = 0; i < p.word.length; i++) { const r = p.r + dr * i, c = p.c + dc * i; s += (ws.grid[r] || '')[c] || '?'; }
-    if (s !== p.word) errors.push('word not at answer-key position: ' + p.word);
-    if (ws.directions.indexOf(p.dir) < 0) errors.push('direction not allowed: ' + p.dir);
+  const { grid, size, directions, words, placements, unplaced } = ws;
+  if (!Number.isInteger(size) || size < 1 || grid.length !== size ||
+      grid.some((row) => typeof row !== 'string' || row.length !== size || /[^A-Z]/.test(row))) {
+    return { ok: false, errors: ['grid invalid'] };
   }
+  if (!directions.length || directions.some((d) => !Object.hasOwn(DIRS, d))) {
+    return { ok: false, errors: ['invalid search direction'] };
+  }
+  const listed = new Set(words), found = new Set();
+  const omitted = new Set(unplaced.map((u) => u.word));
+  if (listed.size !== words.length || omitted.size !== unplaced.length) errors.push('duplicate word');
+  const remaining = wordPaths(grid, words, directions);
+  for (const p of placements) {
+    if (!directions.includes(p.dir) || !listed.has(p.word) || !Number.isInteger(p.r) || !Number.isInteger(p.c)) {
+      errors.push('invalid answer-key placement');
+      continue;
+    }
+    const [dr, dc] = DIRS[p.dir];
+    if (![...p.word].every((letter, i) => grid[p.r + dr * i]?.[p.c + dc * i] === letter) ||
+        !remaining.delete(pathId(p, size))) {
+      errors.push('incorrect or repeated answer-key position: ' + p.word);
+    } else found.add(p.word);
+  }
+  if (remaining.size) errors.push('unmarked answer-key positions: ' + remaining.size);
+  for (const w of listed) if (!found.has(w) || omitted.has(w)) errors.push('word list mismatch: ' + w);
   if (inputWords) {
-    const placed = new Set(ws.placements.map((p) => p.word)), un = new Set(ws.unplaced.map((u) => u.word));
-    for (const w of inputWords) if (!placed.has(w) && !un.has(w)) errors.push('word lost: ' + w);
+    const requested = new Set(inputWords);
+    for (const w of requested) if (!listed.has(w) && !omitted.has(w)) errors.push('word lost: ' + w);
+    for (const w of [...listed, ...omitted]) if (!requested.has(w)) errors.push('unexpected word: ' + w);
   }
   return { ok: errors.length === 0, errors };
 }
@@ -1740,34 +1848,45 @@ function solveMaze(m) {
 }
 function verifyMaze(m) {
   const errors = [];
-  const { rows, cols, cells } = m;
+  const { rows, cols, cells, entry, exit, solution } = m;
+  if (!Number.isInteger(rows) || rows < 1 || !Number.isInteger(cols) || cols < 1 ||
+      cells.length !== rows * cols || cells.some((v) => !Number.isInteger(v) || v < 0 || v > 15)) {
+    return { ok: false, errors: ['invalid maze grid'] };
+  }
+  if (entry?.r !== 0 || exit?.r !== rows - 1 ||
+      ![entry.c, exit.c].every((c) => Number.isInteger(c) && c >= 0 && c < cols)) {
+    return { ok: false, errors: ['invalid entrance or exit'] };
+  }
+  // Check both directions before traversing. The renderer draws shared walls
+  // once, so one-sided openings can otherwise produce impossible solutions.
   let open = 0;
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    const v = cells[r * cols + c];
-    if (v & E) { if (c + 1 >= cols || !(cells[r * cols + c + 1] & W)) errors.push('asymmetric E'); open++; }
-    if (v & S) { if (r + 1 >= rows || !(cells[(r + 1) * cols + c] & N)) errors.push('asymmetric S'); open++; }
-    if ((v & N) && r === 0) errors.push('opening on outer wall');
-    if ((v & W) && c === 0) errors.push('opening on outer wall');
-  }
-  if (open !== rows * cols - 1) errors.push('passages ' + open + ' != cells-1');
-  // connectivity
-  const seen = new Uint8Array(rows * cols); const q = [0]; seen[0] = 1;
-  for (let h = 0; h < q.length; h++) {
-    const cur = q[h], r = Math.floor(cur / cols), c = cur % cols;
-    for (const d of [N, E, S, W]) { if (!(cells[cur] & d)) continue; const ni = (r + DY[d]) * cols + (c + DX[d]); if (!seen[ni]) { seen[ni] = 1; q.push(ni); } }
-  }
-  if (q.length !== rows * cols) errors.push('not fully connected');
-  const sol = m.solution;
-  if (!sol || !sol.length) errors.push('no solution');
-  else {
-    if (sol[0][0] !== m.entry.r || sol[0][1] !== m.entry.c) errors.push('solution does not start at entry');
-    const last = sol[sol.length - 1]; if (last[0] !== m.exit.r || last[1] !== m.exit.c) errors.push('solution does not end at exit');
-    for (let i = 1; i < sol.length; i++) {
-      const [r0, c0] = sol[i - 1], [r1, c1] = sol[i];
-      const d = r1 < r0 ? N : r1 > r0 ? S : c1 > c0 ? E : W;
-      if (Math.abs(r1 - r0) + Math.abs(c1 - c0) !== 1 || !(cells[r0 * cols + c0] & d)) { errors.push('solution crosses a wall'); break; }
+  for (let i = 0; i < cells.length; i++) {
+    const r = Math.floor(i / cols), c = i % cols;
+    for (const d of [N, E, S, W]) {
+      if (!(cells[i] & d)) continue;
+      const y = r + DY[d], x = c + DX[d];
+      if (y < 0 || y >= rows || x < 0 || x >= cols || !(cells[y * cols + x] & OPP[d])) {
+        return { ok: false, errors: ['invalid passage at cell ' + i] };
+      }
+      if (d === E || d === S) open++;
     }
-    if (new Set(sol.map((p) => p.join(','))).size !== sol.length) errors.push('solution revisits a cell');
+  }
+  if (open !== cells.length - 1) errors.push('passages ' + open + ' != cells-1');
+  const seen = new Uint8Array(cells.length), q = [0];
+  seen[0] = 1;
+  for (let h = 0; h < q.length; h++) {
+    const cur = q[h];
+    for (const d of [N, E, S, W]) {
+      if (!(cells[cur] & d)) continue;
+      const next = cur + DY[d] * cols + DX[d];
+      if (!seen[next]) { seen[next] = 1; q.push(next); }
+    }
+  }
+  if (q.length !== cells.length) errors.push('not fully connected');
+  const path = solveMaze(m);
+  if (!path || !Array.isArray(solution) || path.length !== solution.length ||
+      !path.every(([r, c], i) => solution[i]?.[0] === r && solution[i]?.[1] === c)) {
+    errors.push('incorrect maze solution');
   }
   return { ok: errors.length === 0, errors };
 }
@@ -1893,10 +2012,16 @@ function drawWordSearchGrid(page, f, x, y, side, ws, o) {
     centerDigit(page, o.solution && hl ? f.bold : f.regular, ws.grid[r][c], x + (c + 0.5) * cell, y + (r + 0.5) * cell, size, o.solution ? (hl ? INK : '#b0b0b0') : INK);
   }
   if (o.solution) {
+    const drawn = new Set();
     for (const p of ws.placements) {
       const [dr, dc] = DIRS[p.dir];
       const x1 = x + (p.c + 0.5) * cell, y1 = y + (p.r + 0.5) * cell;
       const x2 = x + (p.c + dc * (p.word.length - 1) + 0.5) * cell, y2 = y + (p.r + dr * (p.word.length - 1) + 0.5) * cell;
+      // Two listed words may be reversals on the same segment.
+      const start = p.r * n + p.c, end = start + (dr * n + dc) * (p.word.length - 1);
+      const key = Math.min(start, end) + '/' + Math.max(start, end);
+      if (drawn.has(key)) continue;
+      drawn.add(key);
       page.capsule(x1, y1, x2, y2, cell * 0.42, { stroke: '#222222', width: Math.max(0.6, cell * 0.06) });
     }
   }
@@ -2180,7 +2305,7 @@ function makePuzzle(cfg, s, si, i, ctx, avoid, stats) {
       const hintMode = o.hintMode || (s.difficulty === 'easy' ? 'first' : 'none');
       let ws2 = wf.words;
       if (s.difficulty === 'hard') ws2 = ws2.slice().sort((a, b) => b.length - a.length);
-      data = cached('sc|' + seed + '|' + hintMode + '|' + ws2.join(','), () => SC.generateScramble(seed, ws2, hintMode, wf.title));
+      data = cached(JSON.stringify(['sc', seed, hintMode, ws2, wf.title]), () => SC.generateScramble(seed, ws2, hintMode, wf.title));
       title = wf.title;
       words = ws2;
     }
@@ -2260,6 +2385,8 @@ function* planSteps(input, f, opts) {
   const avoid = opts.avoidHashes || null;
   const total = cfg.sections.reduce((a, s) => a + s.count, 0);
   let done = 0;
+  const gridNumbers = { sudoku: 0, maze: 0, wordsearch: 0 };
+  let sliceStart = Date.now();
   const area = conservativeArea(cfg);
   const sections = [];
   for (let si = 0; si < cfg.sections.length; si++) {
@@ -2273,10 +2400,15 @@ function* planSteps(input, f, opts) {
     const items = [];
     for (let i = 0; i < s.count; i++) {
       const p = makePuzzle(cfg, s, si, i, ctx, avoid, stats);
+      // Keep answers unambiguous even when sections repeat a difficulty.
+      if (Object.hasOwn(gridNumbers, s.type)) p.number = ++gridNumbers[s.type];
       items.push(p);
       if (avoid && p.hash) avoid.add(p.hash);
       done++;
-      if (done % 8 === 0) yield { done, total };
+      if (done % 8 === 0 || (s.type === 'sudoku' && Date.now() - sliceStart >= 32)) {
+        yield { done, total };
+        sliceStart = Date.now();
+      }
     }
     const bad = items.filter((p) => !p.verified).length;
     if (bad) issues.push({ level: 'error', code: 'verify', msg: bad + ' ' + TYPES[s.type].label + ' puzzle(s) failed verification.' });
@@ -2382,7 +2514,11 @@ function buildReport(plan) {
 function planBook(input, fonts, opts) { const it = planSteps(input, fonts, opts); let r; while (!(r = it.next()).done); return r.value; }
 async function planBookAsync(input, fonts, opts, onProgress) {
   const it = planSteps(input, fonts, opts); let r;
-  while (!(r = it.next()).done) { if (onProgress) onProgress(r.value); await new Promise((res) => setTimeout(res, 0)); }
+  while (!(r = it.next()).done) {
+    if (onProgress) onProgress(r.value);
+    await new Promise((res) => setTimeout(res, 0));
+    if (opts && opts.cancelled && opts.cancelled()) { it.return(); return null; }
+  }
   return r.value;
 }
 
@@ -2518,6 +2654,7 @@ function renderPage(page, plan, desc, g, f, pageNumber, opts) {
     else if (sec.type === 'wordsearch') { title = p.title + ' ' + '#' + p.number; sub = lvl + ' Word Search'; instr = instr.replace('DIRS', DIR_TEXT[sec.difficulty]); }
     else if (sec.type === 'scramble') { title = 'Word Scramble #' + p.number; sub = lvl + (p.data && p.data.category ? ' · Theme: ' + p.data.category : ''); }
     else { title = TYPES[sec.type].label + ' #' + p.number; sub = lvl; }
+    if (sec.type === 'sudoku' && p.data) sub += ' · ' + p.data.clues + ' clues';
     const top = drawHeader(page, cfg, f, A, title, sub, instr);
     const area = { x: A.x, y: top, w: A.w, h: A.y + A.h - T.footer - top };
     if (sec.type === 'sudoku') {
@@ -3154,6 +3291,53 @@ function makeZip(files, date) {
 module.exports = { makeZip, crc32 };
 
 };
+__defs["layout/print-text.js"] = function(module, exports, require){
+'use strict';
+// Check the fields drawn on this output only. PDF metadata may contain
+// Unicode even when the embedded fonts cannot print it on a page.
+function printIssues(cfg, fonts, cover) {
+  const problems = [];
+  function check(id, label, value, ...faces) {
+    const chars = new Set(faces.flatMap(font => font.unsupported(value)));
+    if (!chars.size) return;
+    const examples = Array.from(chars).slice(0, 4).map(ch => {
+      const code = 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+      return /[\p{C}\p{Z}\p{M}]/u.test(ch) ? code : ch + ' (' + code + ')';
+    });
+    problems.push({ id, label, message: 'The PDF font cannot print ' + examples.join(', ') +
+      (chars.size > 4 ? ' and ' + (chars.size - 4) + ' more' : '') + '. Replace these characters.' });
+  }
+  const { regular, bold } = fonts;
+  // wrapText splits paragraphs into words before it measures them.
+  const wrapped = text => text.replace(/\s+/g, ' ');
+  if (cover) {
+    check('fTitle', 'Book title', cfg.title, bold);
+    check('fSubtitle', 'Subtitle', wrapped(cfg.subtitle), regular);
+    check('fAuthor', 'Author name (uppercase on cover)', wrapped(cfg.author.toUpperCase()), bold, regular);
+    check('cBlurb', 'Back cover text', wrapped(cover.blurb || ''), regular);
+    return problems;
+  }
+  const fm = cfg.frontMatter;
+  if (fm.title || fm.copyright) {
+    check('fTitle', 'Book title', wrapped(cfg.title), ...(fm.title ? [bold] : []), ...(fm.copyright ? [regular] : []));
+    check('fAuthor', 'Author name', fm.title ? cfg.author : wrapped(cfg.author), regular);
+  }
+  if (fm.title) check('fSubtitle', 'Subtitle', wrapped(cfg.subtitle), regular);
+  if (fm.copyright) {
+    check('fNote', 'Extra copyright-page text', wrapped(cfg.copyrightNote), regular);
+    if (cfg.showBookId) check('fSeed', 'Printed seed', wrapped(cfg.seed), regular);
+  }
+  cfg.sections.forEach(({ type, options, ctx }, i) => {
+    // An unusable custom list falls back to a built-in theme.
+    if (!options.customTitle || !ctx?.custom) return;
+    if (type === 'wordsearch' || (type === 'scramble' && options.hintMode === 'category')) {
+      check('wordTitle' + i, 'Section ' + (i + 1) + ' word list title', options.customTitle.trim(), type === 'wordsearch' ? bold : regular);
+    }
+  });
+  return problems;
+}
+module.exports = { printIssues };
+};
 __defs["ui/app.js"] = function(module, exports, require){
 'use strict';
 // PuzzleCrate browser UI. Everything runs locally; no network APIs are used anywhere.
@@ -3166,6 +3350,7 @@ const { makeZip } = require('../zip.js');
 const { THEMES } = require('../puzzles/content.js');
 const { parseWordInput, normalizeWords } = require('../puzzles/words.js');
 const LISTING = require('../layout/listing.js');
+const { printIssues } = require('../layout/print-text.js');
 
 const EDITION = window.PC_EDITION || 'free';
 const STORE = 'puzzlecrate.v1.' + EDITION;
@@ -3211,7 +3396,7 @@ function presetAllowed(p) { return !p.studio || EDITION !== 'standard'; }
 
 // ---------- storage ----------
 function save() {
-  try { localStorage.setItem(STORE, JSON.stringify({ cfg: state.cfg, mode: state.mode, presetId: state.presetId })); $('savedNote').textContent = 'Draft saved in this browser.'; } catch (e) { $('savedNote').textContent = ''; }
+  try { localStorage.setItem(STORE, JSON.stringify({ cfg: state.cfg, mode: state.mode, presetId: state.presetId })); $('savedNote').textContent = 'Draft saved in this browser.'; } catch (e) { $('savedNote').textContent = 'Draft could not be saved. Keep this tab open and copy any edits before closing.'; }
 }
 function load() { try { return JSON.parse(localStorage.getItem(STORE) || 'null'); } catch (e) { return null; } }
 function history() { try { return JSON.parse(localStorage.getItem(HIST) || '[]'); } catch (e) { return []; } }
@@ -3281,13 +3466,20 @@ function renderSections() {
     const ds = el('select', { 'aria-label': 'Difficulty for section ' + (i + 1) });
     fillSelect(ds, levels.map((l) => [l, LEVELS[l]]), s.difficulty);
     ds.addEventListener('change', () => { s.difficulty = ds.value; changed(); });
-    const cn = el('input', { type: 'number', min: '1', max: '200', value: String(s.count), 'aria-label': 'Number of puzzles in section ' + (i + 1), title: 'Number of puzzles' });
-    cn.addEventListener('input', () => { s.count = Math.max(1, Math.min(200, Math.floor(Number(cn.value) || 1))); changed(); });
+    const cn = el('input', { type: 'number', required: 'required', min: '1', max: '200', step: '1', 'data-count': String(i + 1), value: String(s.count), 'aria-label': 'Number of puzzles in section ' + (i + 1), title: 'Number of puzzles' });
+    const warning = el('div', { id: 'count-warning-' + i, class: 'count-warning', hidden: true, text: 'Enter a whole number from 1 to 200.' });
+    cn.setAttribute('aria-describedby', warning.id);
+    cn.addEventListener('input', () => {
+      warning.hidden = cn.validity.valid;
+      cn.setAttribute('aria-invalid', String(!cn.validity.valid));
+      if (cn.validity.valid) s.count = cn.valueAsNumber;
+      changed();
+    });
     const rm = el('button', { type: 'button', class: 'x', 'aria-label': 'Remove section ' + (i + 1), title: 'Remove', text: '×' });
     rm.disabled = c.sections.length < 2;
     rm.addEventListener('click', () => { c.sections.splice(i, 1); renderSections(); changed(); });
     line.appendChild(ds); line.appendChild(cn); line.appendChild(rm);
-    const wrap = el('div', { class: 'sec' }, [line]);
+    const wrap = el('div', { class: 'sec' }, [line, warning]);
     const opts = el('div', { class: 'opts' });
     s.options = s.options || {};
     const o = s.options;
@@ -3303,6 +3495,7 @@ function renderSections() {
       updStatus();
       ta.addEventListener('input', () => { o.customWords = ta.value; updStatus(); changed(); });
       const ctitle = el('input', { type: 'text', placeholder: 'Puzzle title, e.g. "Spelling Week 3"', maxlength: '40', 'aria-label': 'Title for your word list puzzles' });
+      ctitle.id = 'wordTitle' + i;
       ctitle.value = o.customTitle || '';
       ctitle.addEventListener('input', () => { o.customTitle = ctitle.value; changed(); });
       const file = el('input', { type: 'file', accept: '.csv,.txt,text/csv,text/plain', 'aria-label': 'Import a CSV or text file of words' });
@@ -3342,8 +3535,82 @@ function proSelect(label, items, value, set) {
   d.appendChild(el('label', { text: label })); d.appendChild(s);
   return d;
 }
-let timer = 0;
-function changed() { if (!state.cfg) return; readForm(); save(); clearTimeout(timer); timer = setTimeout(rebuild, 350); }
+function clearTextWarnings() {
+  document.querySelectorAll('.text-warning').forEach(warning => {
+    const field = $(warning.dataset.field);
+    if (field) {
+      field.removeAttribute('aria-invalid');
+      field.removeAttribute('aria-describedby');
+    }
+    warning.remove();
+  });
+}
+function showTextWarnings(problems, container) {
+  for (const problem of problems) {
+    const field = $(problem.id);
+    const warning = el('div', { class: 'text-warning', id: problem.id + 'Warning',
+      'data-field': problem.id, text: problem.message });
+    field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-describedby', warning.id);
+    (field.closest('.row') || field).after(warning);
+  }
+  const first = problems[0];
+  container.textContent = 'Some text cannot be printed. ';
+  container.appendChild(el('button', { type: 'button', class: 'ghost small', text: 'Review ' + first.label,
+    on: { click: () => {
+      const field = $(first.id);
+      if (field.closest('.pro') && state.mode !== 'pro') setMode('pro');
+      const details = field.closest('details');
+      if (details) details.open = true;
+      field.focus();
+    } } }));
+}
+let timer = 0, blurbTimer = 0;
+function invalidateCover() {
+  clearTimeout(blurbTimer);
+  state.cover = null;
+  $('coverBtn').disabled = $('listingBtn').disabled = true;
+  $('coverPreview').textContent = $('coverFacts').textContent = '';
+  const grid = $('listingPreview');
+  grid.querySelectorAll('img').forEach(img => URL.revokeObjectURL(img.src));
+  grid.textContent = $('listingStatus').textContent = '';
+  grid.hidden = true;
+}
+function invalidatePlan() {
+  clearTimeout(timer);
+  invalidateCover();
+  clearTextWarnings();
+  state.token++;
+  state.plan = state.doc = null;
+  $('downloadBtn').disabled = true;
+  $('progress').textContent = 'Updating preview…';
+  $('preview').textContent = '';
+  $('coverGrid').hidden = true;
+  $('coverWait').hidden = false;
+  $('pageInfo').textContent = 'Updating…';
+  $('nextPage').disabled = $('prevPage').disabled = true;
+  $('kdpBadge').textContent = 'Checking pages…';
+  $('kdpBadge').dataset.state = 'warn';
+  $('issues').textContent = '';
+}
+function checkCounts() {
+  const invalid = $('sections').querySelector('[data-count]:invalid');
+  if (!invalid) return true;
+  const message = 'Section ' + invalid.dataset.count + ' needs a whole number from 1 to 200.';
+  $('progress').textContent = message;
+  $('kdpBadge').textContent = message;
+  $('kdpBadge').dataset.state = 'error';
+  $('issues').textContent = '';
+  $('savedNote').textContent = 'Correct the count to update this draft.';
+  return false;
+}
+function changed() {
+  if (!state.cfg) return;
+  invalidatePlan();
+  if (!checkCounts()) return;
+  readForm(); save();
+  timer = setTimeout(rebuild, 350);
+}
 
 
 // ---------- KDP cover ----------
@@ -3352,7 +3619,15 @@ function coverCfg() {
   if (c.badge == null) c.badge = !!(state.cfg && state.cfg.largePrint);
   return c;
 }
-function setCover(patch) { if (!state.cfg) return; state.cfg.cover = Object.assign(coverCfg(), patch); save(); drawCover(); }
+function setCover(patch) {
+  if (!state.plan) return;
+  state.cfg.cover = Object.assign(coverCfg(), patch);
+  save();
+  invalidateCover();
+  clearTextWarnings();
+  if ('blurb' in patch) blurbTimer = setTimeout(drawCover, 300);
+  else drawCover();
+}
 function coverRender(watermark) {
   const p = state.plan; if (!p) return null;
   if (p.printable) return { error: 'Covers are for KDP paperbacks. Choose a KDP trim size and the Book layout to make one.' };
@@ -3362,15 +3637,27 @@ function drawCover() {
   const ready = !!state.plan;
   $('coverWait').hidden = ready; $('coverGrid').hidden = !ready;
   if (!ready) return;
+  clearTimeout(blurbTimer);
+  clearTextWarnings();
   const c = coverCfg();
   const tb = $('cTemplate'); tb.innerHTML = '';
   for (const k of Object.keys(COVER.TEMPLATES)) { const [name, desc] = COVER.TEMPLATES[k].split(': '); tb.appendChild(el('button', { type: 'button', class: c.template === k ? 'on' : '', 'aria-pressed': String(c.template === k), 'data-tpl': k, on: { click: () => setCover({ template: k }) } }, [el('b', { text: name }), el('span', { text: desc })])); }
   const sw = $('cTheme'); sw.innerHTML = '';
   for (const k of Object.keys(COVER.THEMES)) { const t = COVER.THEMES[k]; const b = el('button', { type: 'button', class: c.theme === k ? 'on' : '', title: t.label, 'aria-label': t.label, 'aria-pressed': String(c.theme === k), 'data-theme': k, on: { click: () => setCover({ theme: k }) } }, [el('i')]); b.style.background = t.bg; b.firstChild.style.background = t.accent; sw.appendChild(b); }
   $('cPaper').value = c.paper; $('cBadge').checked = !!c.badge; if (document.activeElement !== $('cBlurb')) $('cBlurb').value = c.blurb || '';
-  const r = coverRender(EDITION === 'free');
   const facts = $('coverFacts'); facts.innerHTML = '';
   const prev = $('coverPreview');
+  const problems = state.plan.printable ? [] : printIssues(state.plan.cfg, metricFonts, c);
+  if (problems.length) {
+    invalidateCover();
+    const message = el('li', { class: 'error', role: 'status' });
+    showTextWarnings(problems, message);
+    facts.appendChild(message);
+    $('listingStatus').textContent = 'Correct the cover text in step 4 to make listing images.';
+    return;
+  }
+  const r = coverRender(EDITION === 'free');
+  $('listingBtn').disabled = false;
   if (!r || r.error) { facts.appendChild(el('li', { class: 'error', text: (r && r.error) || 'Pick a book first.' })); prev.innerHTML = ''; $('coverBtn').disabled = true; state.cover = null; return; }
   const s = r.spec, f3 = (v) => v.toFixed(3);
   facts.appendChild(el('li', { text: 'Full cover ' + f3(s.widthIn) + ' × ' + f3(s.heightIn) + ' in, including 0.125 in bleed' }));
@@ -3383,14 +3670,16 @@ function drawCover() {
   state.cover = r;
 }
 async function downloadCover() {
-  if (!state.cover || state.busy) return;
+  if (!state.cover || $('coverBtn').disabled || state.busy) return;
   state.busy = true;
+  const r = state.cover;
   try {
-    const r = state.cover, bytes = await r.doc.save();
+    const bytes = await r.doc.save();
+    if (state.cover !== r) return;
     const name = slug(state.cfg.title) + '-kdp-cover-' + r.spec.trim + '-' + r.spec.pages + 'p-' + r.spec.paper + (EDITION === 'free' ? '-free-trial-watermarked' : '') + '.pdf';
     saveBlob(bytes, name, 'application/pdf');
     $('progress').textContent = 'Cover saved: ' + r.spec.widthIn.toFixed(3) + ' × ' + r.spec.heightIn.toFixed(3) + ' in.' + (EDITION === 'free' ? ' It has a FREE TRIAL watermark; Standard and Studio export it clean.' : '');
-  } catch (e) { $('progress').textContent = 'Cover export failed: ' + e.message; }
+  } catch (e) { if (state.cover === r) $('progress').textContent = 'Cover export failed: ' + e.message; }
   finally { state.busy = false; }
 }
 
@@ -3444,11 +3733,13 @@ function paintImage(ctx, l, img) {
   ctx.restore();
 }
 async function makeListingImages() {
-  if (!state.plan || state.busy) return;
+  if (!state.plan || $('listingBtn').disabled || state.busy) return;
   state.busy = true; $('listingBtn').disabled = true;
   const pr = $('listingStatus');
+  const plan = state.plan, cover = state.cover;
+  const current = () => plan === state.plan && cover === state.cover;
   try {
-    const plan = state.plan, free = EDITION === 'free';
+    const free = EDITION === 'free';
     pr.textContent = 'Drawing your listing images…';
     const doc = free ? book.renderBook(plan, fontBytes, { watermark: true }).doc : state.doc;
     const cov = plan.printable ? null : coverRender(free);
@@ -3456,6 +3747,7 @@ async function makeListingImages() {
     const theme = COVER.THEMES[coverCfg().theme] || COVER.THEMES.navy;
     const list = LISTING.scenes(plan, { theme, hasCover, free });
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    if (!current()) return;
     const top = slug(plan.cfg.title) + '-listing-images/';
     const files = [], grid = $('listingPreview');
     grid.querySelectorAll('img').forEach((im) => URL.revokeObjectURL(im.src));
@@ -3474,7 +3766,9 @@ async function makeListingImages() {
         }
       }
       const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.9));
+      if (!current()) return;
       files.push({ name: top + sc.file, data: new Uint8Array(await blob.arrayBuffer()) });
+      if (!current()) return;
       grid.appendChild(el('figure', {}, [el('img', { src: URL.createObjectURL(blob), alt: sc.label, loading: 'lazy' }), el('figcaption', { text: sc.label + ' · ' + sc.w + ' × ' + sc.h })]));
       pr.textContent = 'Drawing your listing images… ' + files.length + ' / ' + list.length;
     }
@@ -3482,28 +3776,41 @@ async function makeListingImages() {
     saveBlob(makeZip(files), slug(plan.cfg.title) + '-listing-images' + (free ? '-free-trial-watermarked' : '') + '.zip', 'application/zip');
     grid.hidden = false;
     pr.textContent = 'Saved ' + list.length + ' images in one ZIP' + (free ? ', with a FREE TRIAL mark. Standard and Studio make them clean.' : '.') + (hasCover || plan.printable ? '' : ' Fix the cover first to use it in the pictures; the title page is used for now.');
-  } catch (e) { pr.textContent = 'Listing images failed: ' + e.message; }
-  finally { state.busy = false; $('listingBtn').disabled = !state.plan; }
+  } catch (e) { if (current()) pr.textContent = 'Listing images failed: ' + e.message; }
+  finally { state.busy = false; if (current()) $('listingBtn').disabled = false; }
 }
 
 // ---------- build & preview ----------
 async function rebuild() {
   if (!state.cfg) return;
-  const token = ++state.token;
+  invalidatePlan();
+  if (!checkCounts()) return;
+  const token = state.token;
   $('progress').textContent = 'Generating and checking puzzles…';
   $('downloadBtn').disabled = true;
-  let plan;
+  let plan, r;
   try {
-    plan = await book.planBookAsync(state.cfg, metricFonts, null, (p) => { if (token === state.token) $('progress').textContent = 'Generating and checking puzzles… ' + p.done + ' / ' + p.total; });
-  } catch (e) { $('progress').textContent = 'Something went wrong: ' + e.message; return; }
-  if (token !== state.token) return;
-  const r = book.renderBook(plan, fontBytes);
+    plan = await book.planBookAsync(state.cfg, metricFonts, { cancelled: () => token !== state.token }, (p) => { if (token === state.token) $('progress').textContent = 'Generating and checking puzzles… ' + p.done + ' / ' + p.total; });
+    if (token !== state.token) return;
+    const problems = printIssues({ ...plan.cfg, sections: plan.sections }, metricFonts);
+    if (problems.length) {
+      $('kdpBadge').dataset.state = 'error';
+      $('kdpBadge').textContent = 'Check the text in step 2 before exporting.';
+      $('pageInfo').textContent = 'Preview paused';
+      showTextWarnings(problems, $('progress'));
+      return;
+    }
+    r = book.renderBook(plan, fontBytes);
+  } catch (e) {
+    if (token === state.token) $('progress').textContent = 'Could not update preview. ' + e.message;
+    return;
+  }
   state.plan = plan; state.doc = r.doc; state.renderIssues = r.issues;
   if (state.page >= plan.totalPages) state.page = Math.max(0, plan.totalPages - 1);
   drawPreview(); updateBadge(); drawCover();
   $('progress').textContent = '';
   $('downloadBtn').disabled = false;
-  $('listingBtn').disabled = false; $('listingWait').hidden = true;
+  $('listingWait').hidden = true;
 }
 function overlay(page) {
   const g = page.meta.geom; if (!g) return '';
@@ -3586,10 +3893,10 @@ function saveBlob(bytes, name, type) {
 async function download() {
   if (!state.plan || state.busy) return;
   state.busy = true; $('downloadBtn').disabled = true;
+  const plan = state.plan;
   try {
     if (EDITION === 'free') {
       // Free trial: the COMPLETE finished book (title, contents, every puzzle, answer keys), with a watermark on every page.
-      const plan = state.plan;
       const fp = [];
       if (plan.totalPages > book.MAX_PAGES) fp.push('This book has ' + plan.totalPages + ' pages; the limit is ' + book.MAX_PAGES + '.');
       if (plan.issues.some((i) => i.code === 'verify')) fp.push('Some puzzles failed verification. Change the seed and try again.');
@@ -3597,6 +3904,7 @@ async function download() {
       $('progress').textContent = 'Building your full watermarked book…';
       const r = book.renderBook(plan, fontBytes, { watermark: true });
       const bytes = await r.doc.save();
+      if (plan !== state.plan) return;
       saveBlob(bytes, slug(plan.cfg.title) + '-' + slug(plan.cfg.seed) + '-free-trial-watermarked.pdf', 'application/pdf');
       const need = book.editionProblems('standard', plan).length ? 'Studio' : 'Standard';
       const pr = $('progress'); pr.textContent = '';
@@ -3604,7 +3912,6 @@ async function download() {
       pr.appendChild(el('a', { href: '#pricing', text: 'See ' + need + ' pricing' }));
       return;
     }
-    const plan = state.plan;
     const probs = book.editionProblems(EDITION, plan);
     if (plan.totalPages > book.MAX_PAGES) probs.push('This book has ' + plan.totalPages + ' pages; the limit is ' + book.MAX_PAGES + '.');
     if (plan.issues.some((i) => i.code === 'verify')) probs.push('Some puzzles failed verification. Change the seed and try again.');
@@ -3613,6 +3920,7 @@ async function download() {
     $('progress').textContent = 'Building PDF…';
     const r = book.renderBook(plan, fontBytes);
     const bytes = await r.doc.save();
+    if (plan !== state.plan) return;
     saveBlob(bytes, slug(plan.cfg.title) + '-' + slug(plan.cfg.seed) + '.pdf', 'application/pdf');
     let msg = 'PDF saved: ' + plan.totalPages + ' pages, ' + Math.round(bytes.length / 1024) + ' KB.';
     if (EDITION === 'studio') {
@@ -3620,8 +3928,8 @@ async function download() {
       if (dup) msg += ' Note: you already exported a book with this ' + (dup.seed === plan.cfg.seed ? 'seed' : 'content') + ' on ' + dup.date + '. Click "New seed" before making another book to avoid duplicate content.';
     }
     $('progress').textContent = msg;
-  } catch (e) { $('progress').textContent = 'Export failed: ' + e.message; }
-  finally { state.busy = false; $('downloadBtn').disabled = false; }
+  } catch (e) { if (plan === state.plan) $('progress').textContent = 'Export failed: ' + e.message; }
+  finally { state.busy = false; $('downloadBtn').disabled = !state.plan; }
 }
 function addHistory(plan, size) {
   const h = history();
@@ -3692,7 +4000,7 @@ function init() {
   $('cPaper').addEventListener('change', () => setCover({ paper: $('cPaper').value }));
   $('cBadge').addEventListener('change', () => setCover({ badge: $('cBadge').checked }));
   $('cGuides').addEventListener('change', drawCover);
-  let blurbTimer; $('cBlurb').addEventListener('input', () => { clearTimeout(blurbTimer); blurbTimer = setTimeout(() => setCover({ blurb: $('cBlurb').value }), 300); });
+  $('cBlurb').addEventListener('input', () => setCover({ blurb: $('cBlurb').value }));
   $('reportBtn').addEventListener('click', () => { if (state.plan) saveBlob(new TextEncoder().encode(JSON.stringify(state.plan.report, null, 2)), slug(state.cfg.title) + '-verification.json', 'application/json'); });
   $('resetBtn').addEventListener('click', () => { try { localStorage.removeItem(STORE); } catch (e) { /* ignore */ } location.reload(); });
   if (EDITION === 'studio') {
