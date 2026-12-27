@@ -56,6 +56,8 @@ summary{font-weight:700;cursor:pointer;margin-bottom:8px}
 .sec .line{display:grid;grid-template-columns:1fr 74px 28px;gap:6px;align-items:center}
 .sec input[data-count]:invalid{outline:2px solid #b42318}
 .sec .count-warning{font-size:13px;color:#962016;margin:5px 0}
+.text-warning{font-size:13px;color:var(--bad);margin:5px 0;overflow-wrap:anywhere}
+input[aria-invalid=true],textarea[aria-invalid=true]{border-color:var(--bad)}
 .sec .line>select[data-k=type]{grid-column:1/-1;font-weight:600}
 .sec .opts{margin-top:8px;display:grid;gap:6px}
 .sec .opts label{font-size:13px;font-weight:600}
@@ -754,7 +756,7 @@ function winAnsiCode(cp) {
   if (cp >= 32 && cp <= 126) return cp;
   if (cp >= 160 && cp <= 255) return cp;
   if (WIN_ANSI_EXTRA[cp] !== undefined) return WIN_ANSI_EXTRA[cp];
-  return 63; // '?'
+  return -1;
 }
 function codeToUnicode(code) {
   if (code >= 128 && code <= 159) return CODE_TO_UNI[code] || 0;
@@ -840,9 +842,11 @@ class PDFFont {
     const s = 1000 / this.ttf.unitsPerEm;
     this.scale = s;
     this.widths = new Array(256).fill(0);
+    this.glyphs = new Uint16Array(256);
     for (let code = 32; code <= 255; code++) {
       const u = codeToUnicode(code);
       const g = u ? this.ttf.glyphOf(u) : 0;
+      this.glyphs[code] = g;
       this.widths[code] = Math.round(this.ttf.advances[g] * s);
     }
     this.ascent = Math.round(this.ttf.ascender * s);
@@ -850,12 +854,20 @@ class PDFFont {
     this.capHeight = Math.round(this.ttf.capHeight * s);
     this.name = this.ttf.psName;
   }
-  /** WinAnsi codes for a JS string. */
-  codes(str) { const out = []; for (const ch of String(str)) out.push(winAnsiCode(ch.codePointAt(0))); return out; }
+  /** Reject missing glyphs during layout as well as serialization. */
+  codes(str) {
+    const out = [];
+    for (const ch of String(str)) {
+      const cp = ch.codePointAt(0), code = winAnsiCode(cp);
+      if (!this.glyphs[code]) throw new Error('The PDF font cannot print U+' + cp.toString(16).toUpperCase().padStart(4, '0') + '.');
+      out.push(code);
+    }
+    return out;
+  }
   /** Exact advance width of a string in points at the given size (from the font's hmtx table). */
   widthOf(str, size) { let w = 0; for (const c of this.codes(str)) w += this.widths[c]; return (w * size) / 1000; }
   /** Characters that cannot be shown with this font's WinAnsi encoding. */
-  unsupported(str) { const bad = []; for (const ch of String(str)) { const cp = ch.codePointAt(0); if (winAnsiCode(cp) === 63 && ch !== '?') bad.push(ch); } return bad; }
+  unsupported(str) { return Array.from(String(str)).filter(ch => !this.glyphs[winAnsiCode(ch.codePointAt(0))]); }
   capHeightAt(size) { return (this.capHeight * size) / 1000; }
 }
 
@@ -2293,7 +2305,7 @@ function makePuzzle(cfg, s, si, i, ctx, avoid, stats) {
       const hintMode = o.hintMode || (s.difficulty === 'easy' ? 'first' : 'none');
       let ws2 = wf.words;
       if (s.difficulty === 'hard') ws2 = ws2.slice().sort((a, b) => b.length - a.length);
-      data = cached('sc|' + seed + '|' + hintMode + '|' + ws2.join(','), () => SC.generateScramble(seed, ws2, hintMode, wf.title));
+      data = cached(JSON.stringify(['sc', seed, hintMode, ws2, wf.title]), () => SC.generateScramble(seed, ws2, hintMode, wf.title));
       title = wf.title;
       words = ws2;
     }
@@ -3279,6 +3291,53 @@ function makeZip(files, date) {
 module.exports = { makeZip, crc32 };
 
 };
+__defs["layout/print-text.js"] = function(module, exports, require){
+'use strict';
+// Check the fields drawn on this output only. PDF metadata may contain
+// Unicode even when the embedded fonts cannot print it on a page.
+function printIssues(cfg, fonts, cover) {
+  const problems = [];
+  function check(id, label, value, ...faces) {
+    const chars = new Set(faces.flatMap(font => font.unsupported(value)));
+    if (!chars.size) return;
+    const examples = Array.from(chars).slice(0, 4).map(ch => {
+      const code = 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+      return /[\p{C}\p{Z}\p{M}]/u.test(ch) ? code : ch + ' (' + code + ')';
+    });
+    problems.push({ id, label, message: 'The PDF font cannot print ' + examples.join(', ') +
+      (chars.size > 4 ? ' and ' + (chars.size - 4) + ' more' : '') + '. Replace these characters.' });
+  }
+  const { regular, bold } = fonts;
+  // wrapText splits paragraphs into words before it measures them.
+  const wrapped = text => text.replace(/\s+/g, ' ');
+  if (cover) {
+    check('fTitle', 'Book title', cfg.title, bold);
+    check('fSubtitle', 'Subtitle', wrapped(cfg.subtitle), regular);
+    check('fAuthor', 'Author name (uppercase on cover)', wrapped(cfg.author.toUpperCase()), bold, regular);
+    check('cBlurb', 'Back cover text', wrapped(cover.blurb || ''), regular);
+    return problems;
+  }
+  const fm = cfg.frontMatter;
+  if (fm.title || fm.copyright) {
+    check('fTitle', 'Book title', wrapped(cfg.title), ...(fm.title ? [bold] : []), ...(fm.copyright ? [regular] : []));
+    check('fAuthor', 'Author name', fm.title ? cfg.author : wrapped(cfg.author), regular);
+  }
+  if (fm.title) check('fSubtitle', 'Subtitle', wrapped(cfg.subtitle), regular);
+  if (fm.copyright) {
+    check('fNote', 'Extra copyright-page text', wrapped(cfg.copyrightNote), regular);
+    if (cfg.showBookId) check('fSeed', 'Printed seed', wrapped(cfg.seed), regular);
+  }
+  cfg.sections.forEach(({ type, options, ctx }, i) => {
+    // An unusable custom list falls back to a built-in theme.
+    if (!options.customTitle || !ctx?.custom) return;
+    if (type === 'wordsearch' || (type === 'scramble' && options.hintMode === 'category')) {
+      check('wordTitle' + i, 'Section ' + (i + 1) + ' word list title', options.customTitle.trim(), type === 'wordsearch' ? bold : regular);
+    }
+  });
+  return problems;
+}
+module.exports = { printIssues };
+};
 __defs["ui/app.js"] = function(module, exports, require){
 'use strict';
 // PuzzleCrate browser UI. Everything runs locally; no network APIs are used anywhere.
@@ -3291,6 +3350,7 @@ const { makeZip } = require('../zip.js');
 const { THEMES } = require('../puzzles/content.js');
 const { parseWordInput, normalizeWords } = require('../puzzles/words.js');
 const LISTING = require('../layout/listing.js');
+const { printIssues } = require('../layout/print-text.js');
 
 const EDITION = window.PC_EDITION || 'free';
 const STORE = 'puzzlecrate.v1.' + EDITION;
@@ -3336,7 +3396,7 @@ function presetAllowed(p) { return !p.studio || EDITION !== 'standard'; }
 
 // ---------- storage ----------
 function save() {
-  try { localStorage.setItem(STORE, JSON.stringify({ cfg: state.cfg, mode: state.mode, presetId: state.presetId })); $('savedNote').textContent = 'Draft saved in this browser.'; } catch (e) { $('savedNote').textContent = ''; }
+  try { localStorage.setItem(STORE, JSON.stringify({ cfg: state.cfg, mode: state.mode, presetId: state.presetId })); $('savedNote').textContent = 'Draft saved in this browser.'; } catch (e) { $('savedNote').textContent = 'Draft could not be saved. Keep this tab open and copy any edits before closing.'; }
 }
 function load() { try { return JSON.parse(localStorage.getItem(STORE) || 'null'); } catch (e) { return null; } }
 function history() { try { return JSON.parse(localStorage.getItem(HIST) || '[]'); } catch (e) { return []; } }
@@ -3435,6 +3495,7 @@ function renderSections() {
       updStatus();
       ta.addEventListener('input', () => { o.customWords = ta.value; updStatus(); changed(); });
       const ctitle = el('input', { type: 'text', placeholder: 'Puzzle title, e.g. "Spelling Week 3"', maxlength: '40', 'aria-label': 'Title for your word list puzzles' });
+      ctitle.id = 'wordTitle' + i;
       ctitle.value = o.customTitle || '';
       ctitle.addEventListener('input', () => { o.customTitle = ctitle.value; changed(); });
       const file = el('input', { type: 'file', accept: '.csv,.txt,text/csv,text/plain', 'aria-label': 'Import a CSV or text file of words' });
@@ -3474,12 +3535,54 @@ function proSelect(label, items, value, set) {
   d.appendChild(el('label', { text: label })); d.appendChild(s);
   return d;
 }
-let timer = 0;
+function clearTextWarnings() {
+  document.querySelectorAll('.text-warning').forEach(warning => {
+    const field = $(warning.dataset.field);
+    if (field) {
+      field.removeAttribute('aria-invalid');
+      field.removeAttribute('aria-describedby');
+    }
+    warning.remove();
+  });
+}
+function showTextWarnings(problems, container) {
+  for (const problem of problems) {
+    const field = $(problem.id);
+    const warning = el('div', { class: 'text-warning', id: problem.id + 'Warning',
+      'data-field': problem.id, text: problem.message });
+    field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-describedby', warning.id);
+    (field.closest('.row') || field).after(warning);
+  }
+  const first = problems[0];
+  container.textContent = 'Some text cannot be printed. ';
+  container.appendChild(el('button', { type: 'button', class: 'ghost small', text: 'Review ' + first.label,
+    on: { click: () => {
+      const field = $(first.id);
+      if (field.closest('.pro') && state.mode !== 'pro') setMode('pro');
+      const details = field.closest('details');
+      if (details) details.open = true;
+      field.focus();
+    } } }));
+}
+let timer = 0, blurbTimer = 0;
+function invalidateCover() {
+  clearTimeout(blurbTimer);
+  state.cover = null;
+  $('coverBtn').disabled = $('listingBtn').disabled = true;
+  $('coverPreview').textContent = $('coverFacts').textContent = '';
+  const grid = $('listingPreview');
+  grid.querySelectorAll('img').forEach(img => URL.revokeObjectURL(img.src));
+  grid.textContent = $('listingStatus').textContent = '';
+  grid.hidden = true;
+}
 function invalidatePlan() {
   clearTimeout(timer);
+  invalidateCover();
+  clearTextWarnings();
   state.token++;
-  state.plan = state.doc = state.cover = null;
-  for (const id of ['downloadBtn', 'coverBtn', 'listingBtn']) $(id).disabled = true;
+  state.plan = state.doc = null;
+  $('downloadBtn').disabled = true;
   $('progress').textContent = 'Updating preview…';
   $('preview').textContent = '';
   $('coverGrid').hidden = true;
@@ -3516,7 +3619,15 @@ function coverCfg() {
   if (c.badge == null) c.badge = !!(state.cfg && state.cfg.largePrint);
   return c;
 }
-function setCover(patch) { if (!state.cfg) return; state.cfg.cover = Object.assign(coverCfg(), patch); save(); drawCover(); }
+function setCover(patch) {
+  if (!state.plan) return;
+  state.cfg.cover = Object.assign(coverCfg(), patch);
+  save();
+  invalidateCover();
+  clearTextWarnings();
+  if ('blurb' in patch) blurbTimer = setTimeout(drawCover, 300);
+  else drawCover();
+}
 function coverRender(watermark) {
   const p = state.plan; if (!p) return null;
   if (p.printable) return { error: 'Covers are for KDP paperbacks. Choose a KDP trim size and the Book layout to make one.' };
@@ -3526,15 +3637,27 @@ function drawCover() {
   const ready = !!state.plan;
   $('coverWait').hidden = ready; $('coverGrid').hidden = !ready;
   if (!ready) return;
+  clearTimeout(blurbTimer);
+  clearTextWarnings();
   const c = coverCfg();
   const tb = $('cTemplate'); tb.innerHTML = '';
   for (const k of Object.keys(COVER.TEMPLATES)) { const [name, desc] = COVER.TEMPLATES[k].split(': '); tb.appendChild(el('button', { type: 'button', class: c.template === k ? 'on' : '', 'aria-pressed': String(c.template === k), 'data-tpl': k, on: { click: () => setCover({ template: k }) } }, [el('b', { text: name }), el('span', { text: desc })])); }
   const sw = $('cTheme'); sw.innerHTML = '';
   for (const k of Object.keys(COVER.THEMES)) { const t = COVER.THEMES[k]; const b = el('button', { type: 'button', class: c.theme === k ? 'on' : '', title: t.label, 'aria-label': t.label, 'aria-pressed': String(c.theme === k), 'data-theme': k, on: { click: () => setCover({ theme: k }) } }, [el('i')]); b.style.background = t.bg; b.firstChild.style.background = t.accent; sw.appendChild(b); }
   $('cPaper').value = c.paper; $('cBadge').checked = !!c.badge; if (document.activeElement !== $('cBlurb')) $('cBlurb').value = c.blurb || '';
-  const r = coverRender(EDITION === 'free');
   const facts = $('coverFacts'); facts.innerHTML = '';
   const prev = $('coverPreview');
+  const problems = state.plan.printable ? [] : printIssues(state.plan.cfg, metricFonts, c);
+  if (problems.length) {
+    invalidateCover();
+    const message = el('li', { class: 'error', role: 'status' });
+    showTextWarnings(problems, message);
+    facts.appendChild(message);
+    $('listingStatus').textContent = 'Correct the cover text in step 4 to make listing images.';
+    return;
+  }
+  const r = coverRender(EDITION === 'free');
+  $('listingBtn').disabled = false;
   if (!r || r.error) { facts.appendChild(el('li', { class: 'error', text: (r && r.error) || 'Pick a book first.' })); prev.innerHTML = ''; $('coverBtn').disabled = true; state.cover = null; return; }
   const s = r.spec, f3 = (v) => v.toFixed(3);
   facts.appendChild(el('li', { text: 'Full cover ' + f3(s.widthIn) + ' × ' + f3(s.heightIn) + ' in, including 0.125 in bleed' }));
@@ -3547,14 +3670,16 @@ function drawCover() {
   state.cover = r;
 }
 async function downloadCover() {
-  if (!state.cover || state.busy) return;
+  if (!state.cover || $('coverBtn').disabled || state.busy) return;
   state.busy = true;
+  const r = state.cover;
   try {
-    const r = state.cover, bytes = await r.doc.save();
+    const bytes = await r.doc.save();
+    if (state.cover !== r) return;
     const name = slug(state.cfg.title) + '-kdp-cover-' + r.spec.trim + '-' + r.spec.pages + 'p-' + r.spec.paper + (EDITION === 'free' ? '-free-trial-watermarked' : '') + '.pdf';
     saveBlob(bytes, name, 'application/pdf');
     $('progress').textContent = 'Cover saved: ' + r.spec.widthIn.toFixed(3) + ' × ' + r.spec.heightIn.toFixed(3) + ' in.' + (EDITION === 'free' ? ' It has a FREE TRIAL watermark; Standard and Studio export it clean.' : '');
-  } catch (e) { $('progress').textContent = 'Cover export failed: ' + e.message; }
+  } catch (e) { if (state.cover === r) $('progress').textContent = 'Cover export failed: ' + e.message; }
   finally { state.busy = false; }
 }
 
@@ -3608,11 +3733,13 @@ function paintImage(ctx, l, img) {
   ctx.restore();
 }
 async function makeListingImages() {
-  if (!state.plan || state.busy) return;
+  if (!state.plan || $('listingBtn').disabled || state.busy) return;
   state.busy = true; $('listingBtn').disabled = true;
   const pr = $('listingStatus');
+  const plan = state.plan, cover = state.cover;
+  const current = () => plan === state.plan && cover === state.cover;
   try {
-    const plan = state.plan, free = EDITION === 'free';
+    const free = EDITION === 'free';
     pr.textContent = 'Drawing your listing images…';
     const doc = free ? book.renderBook(plan, fontBytes, { watermark: true }).doc : state.doc;
     const cov = plan.printable ? null : coverRender(free);
@@ -3620,6 +3747,7 @@ async function makeListingImages() {
     const theme = COVER.THEMES[coverCfg().theme] || COVER.THEMES.navy;
     const list = LISTING.scenes(plan, { theme, hasCover, free });
     if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    if (!current()) return;
     const top = slug(plan.cfg.title) + '-listing-images/';
     const files = [], grid = $('listingPreview');
     grid.querySelectorAll('img').forEach((im) => URL.revokeObjectURL(im.src));
@@ -3638,7 +3766,9 @@ async function makeListingImages() {
         }
       }
       const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.9));
+      if (!current()) return;
       files.push({ name: top + sc.file, data: new Uint8Array(await blob.arrayBuffer()) });
+      if (!current()) return;
       grid.appendChild(el('figure', {}, [el('img', { src: URL.createObjectURL(blob), alt: sc.label, loading: 'lazy' }), el('figcaption', { text: sc.label + ' · ' + sc.w + ' × ' + sc.h })]));
       pr.textContent = 'Drawing your listing images… ' + files.length + ' / ' + list.length;
     }
@@ -3646,8 +3776,8 @@ async function makeListingImages() {
     saveBlob(makeZip(files), slug(plan.cfg.title) + '-listing-images' + (free ? '-free-trial-watermarked' : '') + '.zip', 'application/zip');
     grid.hidden = false;
     pr.textContent = 'Saved ' + list.length + ' images in one ZIP' + (free ? ', with a FREE TRIAL mark. Standard and Studio make them clean.' : '.') + (hasCover || plan.printable ? '' : ' Fix the cover first to use it in the pictures; the title page is used for now.');
-  } catch (e) { pr.textContent = 'Listing images failed: ' + e.message; }
-  finally { state.busy = false; $('listingBtn').disabled = !state.plan; }
+  } catch (e) { if (current()) pr.textContent = 'Listing images failed: ' + e.message; }
+  finally { state.busy = false; if (current()) $('listingBtn').disabled = false; }
 }
 
 // ---------- build & preview ----------
@@ -3662,6 +3792,14 @@ async function rebuild() {
   try {
     plan = await book.planBookAsync(state.cfg, metricFonts, { cancelled: () => token !== state.token }, (p) => { if (token === state.token) $('progress').textContent = 'Generating and checking puzzles… ' + p.done + ' / ' + p.total; });
     if (token !== state.token) return;
+    const problems = printIssues({ ...plan.cfg, sections: plan.sections }, metricFonts);
+    if (problems.length) {
+      $('kdpBadge').dataset.state = 'error';
+      $('kdpBadge').textContent = 'Check the text in step 2 before exporting.';
+      $('pageInfo').textContent = 'Preview paused';
+      showTextWarnings(problems, $('progress'));
+      return;
+    }
     r = book.renderBook(plan, fontBytes);
   } catch (e) {
     if (token === state.token) $('progress').textContent = 'Could not update preview. ' + e.message;
@@ -3672,7 +3810,7 @@ async function rebuild() {
   drawPreview(); updateBadge(); drawCover();
   $('progress').textContent = '';
   $('downloadBtn').disabled = false;
-  $('listingBtn').disabled = false; $('listingWait').hidden = true;
+  $('listingWait').hidden = true;
 }
 function overlay(page) {
   const g = page.meta.geom; if (!g) return '';
@@ -3755,10 +3893,10 @@ function saveBlob(bytes, name, type) {
 async function download() {
   if (!state.plan || state.busy) return;
   state.busy = true; $('downloadBtn').disabled = true;
+  const plan = state.plan;
   try {
     if (EDITION === 'free') {
       // Free trial: the COMPLETE finished book (title, contents, every puzzle, answer keys), with a watermark on every page.
-      const plan = state.plan;
       const fp = [];
       if (plan.totalPages > book.MAX_PAGES) fp.push('This book has ' + plan.totalPages + ' pages; the limit is ' + book.MAX_PAGES + '.');
       if (plan.issues.some((i) => i.code === 'verify')) fp.push('Some puzzles failed verification. Change the seed and try again.');
@@ -3766,6 +3904,7 @@ async function download() {
       $('progress').textContent = 'Building your full watermarked book…';
       const r = book.renderBook(plan, fontBytes, { watermark: true });
       const bytes = await r.doc.save();
+      if (plan !== state.plan) return;
       saveBlob(bytes, slug(plan.cfg.title) + '-' + slug(plan.cfg.seed) + '-free-trial-watermarked.pdf', 'application/pdf');
       const need = book.editionProblems('standard', plan).length ? 'Studio' : 'Standard';
       const pr = $('progress'); pr.textContent = '';
@@ -3773,7 +3912,6 @@ async function download() {
       pr.appendChild(el('a', { href: '#pricing', text: 'See ' + need + ' pricing' }));
       return;
     }
-    const plan = state.plan;
     const probs = book.editionProblems(EDITION, plan);
     if (plan.totalPages > book.MAX_PAGES) probs.push('This book has ' + plan.totalPages + ' pages; the limit is ' + book.MAX_PAGES + '.');
     if (plan.issues.some((i) => i.code === 'verify')) probs.push('Some puzzles failed verification. Change the seed and try again.');
@@ -3782,6 +3920,7 @@ async function download() {
     $('progress').textContent = 'Building PDF…';
     const r = book.renderBook(plan, fontBytes);
     const bytes = await r.doc.save();
+    if (plan !== state.plan) return;
     saveBlob(bytes, slug(plan.cfg.title) + '-' + slug(plan.cfg.seed) + '.pdf', 'application/pdf');
     let msg = 'PDF saved: ' + plan.totalPages + ' pages, ' + Math.round(bytes.length / 1024) + ' KB.';
     if (EDITION === 'studio') {
@@ -3789,7 +3928,7 @@ async function download() {
       if (dup) msg += ' Note: you already exported a book with this ' + (dup.seed === plan.cfg.seed ? 'seed' : 'content') + ' on ' + dup.date + '. Click "New seed" before making another book to avoid duplicate content.';
     }
     $('progress').textContent = msg;
-  } catch (e) { $('progress').textContent = 'Export failed: ' + e.message; }
+  } catch (e) { if (plan === state.plan) $('progress').textContent = 'Export failed: ' + e.message; }
   finally { state.busy = false; $('downloadBtn').disabled = !state.plan; }
 }
 function addHistory(plan, size) {
@@ -3861,7 +4000,7 @@ function init() {
   $('cPaper').addEventListener('change', () => setCover({ paper: $('cPaper').value }));
   $('cBadge').addEventListener('change', () => setCover({ badge: $('cBadge').checked }));
   $('cGuides').addEventListener('change', drawCover);
-  let blurbTimer; $('cBlurb').addEventListener('input', () => { clearTimeout(blurbTimer); blurbTimer = setTimeout(() => setCover({ blurb: $('cBlurb').value }), 300); });
+  $('cBlurb').addEventListener('input', () => setCover({ blurb: $('cBlurb').value }));
   $('reportBtn').addEventListener('click', () => { if (state.plan) saveBlob(new TextEncoder().encode(JSON.stringify(state.plan.report, null, 2)), slug(state.cfg.title) + '-verification.json', 'application/json'); });
   $('resetBtn').addEventListener('click', () => { try { localStorage.removeItem(STORE); } catch (e) { /* ignore */ } location.reload(); });
   if (EDITION === 'studio') {

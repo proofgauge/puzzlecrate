@@ -68,6 +68,38 @@ def run():
             page.get_by_label(f"Number of puzzles in section {i}").fill(str(n))
             page.get_by_label(f"Difficulty for section {i}").select_option("medium")
         page.fill("#fSeed", "paper-5")
+        page.fill("#fTitle", "Study 日本")
+        page.locator("#fTitleWarning").wait_for()
+        title = page.locator("#fTitle")
+        assert title.input_value() == "Study 日本"
+        assert title.get_attribute("aria-invalid") == "true"
+        assert title.get_attribute("aria-describedby") == "fTitleWarning"
+        assert "U+65E5" in page.locator("#fTitleWarning").inner_text()
+        assert page.locator("#preview [data-page]").count() == 0
+        for selector in ("#downloadBtn", "#coverBtn", "#listingBtn"):
+            assert page.locator(selector).is_disabled()
+
+        title.fill("Café?")
+        page.fill("#fSubtitle", "Test 🦉")
+        page.click("#modeBeginner")
+        page.get_by_role("button", name="Review Subtitle").click()
+        assert page.locator("#fSubtitle:focus").count() == 1
+        page.fill("#fSubtitle", "Twenty-one puzzles")
+        page.locator("#coverBtn:enabled").wait_for(state="attached")
+        assert title.get_attribute("aria-invalid") is None
+        assert page.locator("#preview").get_by_text("Café?", exact=True).count() == 1
+
+        # A pending or unprintable back cover must not invalidate the interior.
+        page.fill("#cBlurb", "Word 🦉")
+        assert page.locator("#coverBtn").is_disabled()
+        page.locator("#cBlurbWarning").wait_for()
+        assert page.locator("#downloadBtn").is_enabled()
+        assert page.locator("#listingBtn").is_disabled()
+        assert page.locator("#coverPreview svg").count() == 0
+        page.fill("#cBlurb", "Line one\nLine two")
+        page.locator("#coverBtn:enabled").wait_for(state="attached")
+        assert page.locator("#listingBtn").is_enabled()
+        assert page.locator("#cBlurbWarning").count() == 0
         with page.expect_download() as download:
             page.click("#downloadBtn")
         pdf = download.value.path().read_bytes()
@@ -77,6 +109,7 @@ def run():
     puzzles, answers = {}, {}
     with pymupdf.open(stream=pdf, filetype="pdf") as doc:
         assert len(doc) == 30
+        assert "Café?" in doc[0].get_text()
         for page in doc:
             text = page.get_text()
             assert "FREETRIALPROOF" in "".join(text.split())

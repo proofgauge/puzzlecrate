@@ -61,6 +61,28 @@ The public website and free version are in `index.html` (one self-contained
 file, about 2.1 MB with the fonts built in). The paid editions are not
 published here. The separate tests are only for development.
 
+## Check the text before printing
+
+The PDF uses embedded Liberation Sans and WinAnsi encoding. A browser can
+preview characters using another font that the PDF cannot print. For example,
+entering `Study 日本` as the book title used to produce `Study ??` on paper.
+The editor now keeps your input, marks the field and pauses the affected
+preview and downloads. **Review** opens the field, including hidden Pro
+settings. Replace unsupported characters, for example with `Café?`, and wait
+for the updated preview. A literal question mark is valid.
+
+The check applies to text printed on each output. A back cover text error
+pauses the cover and listing images while keeping a valid interior available.
+Seeds only need printable characters when printed on the copyright page.
+New lines work in the extra copyright text and back cover text. The checker
+does not translate text or add new fonts. Check longer lines for fit in the
+preview. If the browser cannot save the draft, copy your edits before closing.
+
+Run `node --test tests/print-text.test.cjs` with Node.js 20 or later to check
+the embedded fonts, SVG text, PDF bytes and recovery after an invalid edit.
+The offline browser test in `tests/offline-sudoku.py` also checks the controls
+and reads the corrected title back from the downloaded trial PDF.
+
 ## Checking answer keys
 
 A listed word can appear more than once by chance. The answer key circles
